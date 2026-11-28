@@ -25,7 +25,12 @@ from typing import Any
 from .branch import fork
 from .diff import diff_snapshots, json_diff
 from .engine import async_http_client, http_client, patch, record, replay, snapshot
-from .export import export_bundle, export_otel, import_bundle  # otel imported lazily, when called
+from .export import (  # otel imported lazily, when called
+    SecretLeakError,
+    export_bundle,
+    export_otel,
+    import_bundle,
+)
 from .intercept import instrument_tools, tool
 from .model import Event, Run, Snapshot
 from .session import DivergenceError, Session, active_session
@@ -72,6 +77,7 @@ __all__ = [
     "Run",
     "Snapshot",
     "DivergenceError",
+    "SecretLeakError",
     "active_session",
     "__version__",
 ]
