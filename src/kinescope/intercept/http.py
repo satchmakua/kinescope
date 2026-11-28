@@ -20,7 +20,14 @@ from typing import Any
 import httpx
 
 from ..adapters import normalize_meta
-from ..model import REDACT_HEADERS, Event, canon_hash
+from ..model import (
+    REDACT_HEADER_FRAGMENTS,
+    REDACT_HEADERS,
+    REDACT_QUERY_PARAMS,
+    REDACT_RESPONSE_HEADERS,
+    Event,
+    canon_hash,
+)
 from ..session import Session
 
 # Stored response headers that would corrupt a re-materialized body (we store the
@@ -40,15 +47,37 @@ def _decode_body(body: bytes) -> Any:
             return {"__b64__": base64.b64encode(body).decode("ascii")}
 
 
+def _is_secret_header(name: str) -> bool:
+    lowered = name.lower()
+    return lowered in REDACT_HEADERS or any(part in lowered for part in REDACT_HEADER_FRAGMENTS)
+
+
 def _redact(headers: dict[str, str]) -> dict[str, str]:
-    return {k: ("<redacted>" if k.lower() in REDACT_HEADERS else v) for k, v in headers.items()}
+    return {k: ("<redacted>" if _is_secret_header(k) else v) for k, v in headers.items()}
+
+
+def _redacted_url(url: httpx.URL) -> str:
+    """The URL as stored and hashed: key-like query parameters lose their values.
+
+    A URL with nothing to redact comes back exactly as sent, so recordings made before this
+    existed keep matching.
+    """
+    items = url.params.multi_items()
+    if not any(name.lower() in REDACT_QUERY_PARAMS for name, _ in items):
+        return str(url)
+    kept = tuple((n, "REDACTED" if n.lower() in REDACT_QUERY_PARAMS else v) for n, v in items)
+    return str(url.copy_with(query=str(httpx.QueryParams(kept)).encode("ascii")))
 
 
 def _identity(request: httpx.Request) -> dict[str, Any]:
-    """The match key for replay: method + url + body, deliberately header-free (§4.2)."""
+    """The match key for replay: method + url + body, deliberately header-free (§4.2).
+
+    The URL is the redacted one: a key in the query string is no more part of a call's
+    identity than a key in a header, so a recording replays for someone holding another.
+    """
     return {
         "method": request.method,
-        "url": str(request.url),
+        "url": _redacted_url(request.url),
         "body": _decode_body(request.content),
     }
 
@@ -58,7 +87,8 @@ def _full_payload(request: httpx.Request) -> dict[str, Any]:
 
 
 def _sanitized_headers(headers: httpx.Headers) -> dict[str, str]:
-    return {k: v for k, v in headers.items() if k.lower() not in _STRIP_RESP_HEADERS}
+    drop = _STRIP_RESP_HEADERS | REDACT_RESPONSE_HEADERS
+    return {k: v for k, v in headers.items() if k.lower() not in drop}
 
 
 def _replay_response(
@@ -84,7 +114,7 @@ def _persist(
     dur_ms: float,
     input_hash: str,
 ) -> None:
-    meta = normalize_meta(str(request.url), _decode_body(request.content), raw)
+    meta = normalize_meta(_redacted_url(request.url), _decode_body(request.content), raw)
     meta["http.status"] = status_code
     meta["resp_headers"] = headers
     s.record_event(

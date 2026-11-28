@@ -19,6 +19,27 @@ BoundaryKind = Literal["llm", "tool", "clock", "rng", "retrieval"]
 # Headers stripped from STORED payloads (secrets must never hit disk). See §6.6.
 REDACT_HEADERS = {"authorization", "x-api-key", "x-goog-api-key", "api-key", "cookie"}
 
+# A request header whose name contains one of these is stripped too. Recording clients a
+# library built (kinescope.patch()) means meeting auth headers nobody listed in advance:
+# `proxy-authorization`, `x-openrouter-token`, `x-client-secret`.
+REDACT_HEADER_FRAGMENTS = (
+    "authorization",
+    "api-key",
+    "apikey",
+    "token",
+    "secret",
+    "password",
+    "cookie",
+)
+
+# Response headers that carry a credential back. Kept narrow: replay re-serves response
+# headers, and ones like `x-ratelimit-remaining-tokens` are data, not secrets.
+REDACT_RESPONSE_HEADERS = {"set-cookie"}
+
+# Query parameters whose values are stripped from the stored URL and left out of a call's
+# identity (some APIs take the key as `?key=`). Matched case-insensitively.
+REDACT_QUERY_PARAMS = frozenset({"key", "api_key", "apikey", "api-key", "access_token", "token"})
+
 
 def new_run_id() -> str:
     """Lexicographically sortable run id: zero-padded ms epoch + random suffix."""
