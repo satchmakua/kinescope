@@ -65,8 +65,8 @@ def record(
     ses.snapshot_fn = snapshot
     patcher = CapturePatcher(ses, capture_kinds)
     token = ses.activate()
-    patcher.install()
     try:
+        patcher.install()  # inside the try: a failed install must still be undone below
         yield ses
         if run.status == "recording":
             run.status = "complete"
@@ -100,8 +100,8 @@ def replay(
     ses = Session(store=store, run=run, mode="replay", policy=policy, recorded=recorded)
     patcher = CapturePatcher(ses, run.capture)
     token = ses.activate()
-    patcher.install()
     try:
+        patcher.install()  # inside the try: a failed install must still be undone below
         yield ses
         ses.finalize_replay()  # surface any recorded events the agent didn't reach
     finally:

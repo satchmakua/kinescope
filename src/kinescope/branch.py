@@ -82,8 +82,8 @@ def fork(
     ses.fork_at = at
     patcher = CapturePatcher(ses, child.capture)
     token = ses.activate()
-    patcher.install()
     try:
+        patcher.install()  # inside the try: a failed install must still be undone below
         yield ses
         if child.status == "recording":
             child.status = "complete"

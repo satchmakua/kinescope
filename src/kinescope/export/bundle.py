@@ -15,6 +15,7 @@ import zipfile
 from collections.abc import Iterable
 from dataclasses import asdict
 from pathlib import Path
+from urllib.parse import quote, quote_plus
 
 from ..model import Event, Run, Snapshot
 from ..store.base import TraceStore
@@ -22,9 +23,12 @@ from ..store.local import LocalStore
 
 BUNDLE_VERSION = 1
 
-# Environment variables that look like credentials: KEY, TOKEN, SECRET, PASSWORD or PASSWD as
-# a whole word of the name (OPENAI_API_KEY and GITHUB_TOKEN match; KEYBOARD_LAYOUT doesn't).
-_SECRET_NAME = re.compile(r"(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD)(?:$|_)", re.IGNORECASE)
+# Environment variables that look like credentials. A name is split into words on anything
+# that isn't a letter or digit, and matches when a word is one of _SECRET_WORDS or ends in one
+# of _SECRET_SUFFIXES. OPENAI_API_KEY, GITHUB_TOKEN, PGPASSWORD and SERVICE_APIKEY match;
+# KEYBOARD_LAYOUT and TOKENIZERS_PARALLELISM don't.
+_SECRET_WORDS = frozenset({"KEY", "APIKEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD"})
+_SECRET_SUFFIXES = ("PASSWORD", "PASSWD", "SECRET", "TOKEN", "APIKEY")
 _MIN_SECRET_LEN = 8  # shorter values are too likely to match ordinary text
 
 
@@ -32,16 +36,37 @@ class SecretLeakError(RuntimeError):
     """Raised when a bundle about to be exported contains a secret's value."""
 
 
+def _looks_like_credential(name: str) -> bool:
+    words = re.split(r"[^A-Z0-9]+", name.upper())
+    return any(word in _SECRET_WORDS or word.endswith(_SECRET_SUFFIXES) for word in words)
+
+
+def _forms(value: str) -> set[bytes]:
+    """The ways `value` can sit in a stored payload: as it is, inside a JSON string (quotes
+    and backslashes escaped), and URL-encoded as in a query string or a form body."""
+    forms = {
+        value,
+        json.dumps(value)[1:-1],
+        json.dumps(value, ensure_ascii=False)[1:-1],
+        quote(value),
+        quote(value, safe=""),
+        quote_plus(value),
+    }
+    return {form.encode("utf-8") for form in forms}
+
+
 def _secret_values(secrets: Iterable[str], scan_env: bool) -> dict[bytes, str]:
-    """Map each secret value to a label that is safe to print."""
+    """Map every form of each secret value to a label that is safe to print."""
     found: dict[bytes, str] = {}
     if scan_env:
         for name, value in os.environ.items():
-            if _SECRET_NAME.search(name) and len(value) >= _MIN_SECRET_LEN:
-                found.setdefault(value.encode("utf-8"), f"the value of ${name}")
+            if _looks_like_credential(name) and len(value) >= _MIN_SECRET_LEN:
+                for form in _forms(value):
+                    found.setdefault(form, f"the value of ${name}")
     for value in secrets:
         if value:
-            found[value.encode("utf-8")] = "a value passed in `secrets`"
+            for form in _forms(value):
+                found[form] = "a value passed in `secrets`"
     return found
 
 
@@ -65,12 +90,14 @@ def export_bundle(
 ) -> Path:
     """Write `run_id` (events + snapshots + referenced blobs) to a zip bundle at `path`.
 
-    Recording already strips auth headers and key-like query parameters. This is the
-    backstop for what that can't see, such as a key sent in a request body or echoed in a
-    response: before anything is written, the bundle is searched for the value of every
-    credential-looking environment variable and of each string in `secrets`, and the export
-    is refused (`SecretLeakError`) if one is found. Only literal values are found, not
-    encoded or split ones. `scan_env=False` skips the environment.
+    Recording strips auth headers and credential query parameters, but not request or
+    response bodies or URL paths. This is the backstop for those: before anything is
+    written, the bundle is searched for the value of every credential-looking environment
+    variable and of each string in `secrets`, and the export is refused (`SecretLeakError`)
+    if one is found. A value is found as it is, JSON-escaped, or URL-encoded; base64 or a
+    value split across fields is not. It can only find values it is given, so a secret that
+    isn't in the exporting environment has to be passed in `secrets`. `scan_env=False` skips
+    the environment.
     """
     store = store or LocalStore()
     run = store.get_run(run_id)

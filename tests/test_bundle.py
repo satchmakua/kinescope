@@ -164,3 +164,30 @@ def test_cli_export_refuses_and_names_the_variable(tmp_path, monkeypatch):
     )
     assert allowed.exit_code == 0
     assert out.exists()
+
+
+def test_export_finds_a_secret_that_json_escaping_changed(tmp_path, monkeypatch):
+    import pytest
+
+    tricky = 'pa"ss\word-0123456789'  # a quote and a backslash: stored JSON escapes both
+    monkeypatch.setenv("PGPASSWORD", tricky)
+    store = LocalStore(tmp_path / ".kinescope")
+    run_id = _record_call(store, request_json={"conn": {"password": tricky}})
+    with pytest.raises(kinescope.SecretLeakError, match="PGPASSWORD"):
+        kinescope.export_bundle(run_id, tmp_path / "run.zip", store)
+
+
+def test_export_finds_a_form_encoded_secret(tmp_path, monkeypatch):
+    import httpx
+    import pytest
+
+    secret = "p@ss word/0123456789"  # url-encoding changes @, the space and the slash
+    monkeypatch.setenv("SERVICE_APIKEY", secret)
+    store = LocalStore(tmp_path / ".kinescope")
+    with kinescope.record("form", store=store) as rec:
+        client = kinescope.http_client(
+            inner=httpx.MockTransport(lambda request: httpx.Response(200, json={"ok": True}))
+        )
+        client.post("https://x.test/oauth", data={"grant": "x", "credential": secret})
+    with pytest.raises(kinescope.SecretLeakError, match="SERVICE_APIKEY"):
+        kinescope.export_bundle(rec.run_id, tmp_path / "run.zip", store)

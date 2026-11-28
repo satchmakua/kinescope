@@ -46,17 +46,29 @@ divergence detector are unchanged.
 - **`"all"` still means clock, rng and uuid.** Recording every httpx client in the process
   is its own choice, not something `capture="all"` should start doing to existing callers.
 - **A client from `http_client()` is left alone**, so it isn't recorded twice.
+- **One request is one event.** A transport that sends through another httpx client, or
+  wraps a Kinescope transport, would otherwise be wrapped at both levels. While a Kinescope
+  transport is calling the transport it wraps, any Kinescope transport reached from inside
+  it passes straight through.
 
 This keeps ADR-0002's rule: interception is at the httpx transport, and no SDK method is
 patched. It widens the monkeypatch surface from clock/RNG/UUID to include one httpx method,
 scoped to the open session.
 
 Recording clients I don't control also means meeting credentials in places nobody listed in
-advance, so redaction grew with it: request headers are stripped by name pattern as well as
-by the fixed list, key-like query parameters are stripped from the stored URL and left out
-of the call's identity, `Set-Cookie` is dropped from stored response headers, and
-`export_bundle` refuses to write a bundle that contains the value of a credential-looking
-environment variable.
+advance, so redaction grew with it:
+
+- **Request headers** are stripped by a broad name pattern as well as by the fixed list.
+  They are neither part of a call's identity nor served back on replay, so stripping one
+  too many costs nothing.
+- **Credentials in the URL** are stripped from the stored URL and left out of the call's
+  identity: a `user:password@`, and an explicit list of query parameter names. The list is
+  exact, not a pattern, because these values leave the identity. A pattern would make
+  `?page_token=A` and `?page_token=B` the same call.
+- **`Set-Cookie`** is dropped from the stored response headers. The live response keeps it:
+  recording must not change what the program sees.
+- **Bodies and URL paths are not redacted.** `export_bundle` is the backstop: it refuses to
+  write a bundle that contains the value of a credential-looking environment variable.
 
 ## Consequences
 
@@ -68,6 +80,10 @@ environment variable.
   A run that also fetches with `requests` records its model calls and nothing else, and its
   replay diverges wherever that unrecorded input changes a prompt.
 - **Everything httpx sends is recorded**, not just model calls: telemetry, token refreshes,
-  anything. That is the point for determinism, and it is why the redaction above matters.
+  anything. That is the point for determinism. It also means whatever those calls carry in
+  their bodies is stored as sent, a token refresh's body included. Recordings are local by
+  default, and the export scan only finds values it has been given.
+- **Responses are read to the end** before they are handed back, as with `http_client()`.
+  Under `patch()` that now applies to every client, so a stream that never ends blocks.
 - **Ordering is still positional.** Concurrent calls can reorder between record and replay.
   That is flagged as a divergence, as before, and not repaired.

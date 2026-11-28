@@ -43,9 +43,12 @@ VALID_CAPTURE = frozenset(_TARGETS) | {"httpx"}
 def normalize_capture(capture: Any) -> list[str]:
     if capture in (None, (), [], ""):
         return []
-    if capture == "all":
-        return list(_TARGETS)
-    kinds = [capture] if isinstance(capture, str) else list(capture)
+    given = [capture] if isinstance(capture, str) else list(capture)
+    kinds: list[str] = []
+    for item in given:  # "all" expands in place, so it combines with "httpx"
+        for kind in list(_TARGETS) if item == "all" else [item]:
+            if kind not in kinds:
+                kinds.append(kind)
     bad = set(kinds) - VALID_CAPTURE
     if bad:
         raise ValueError(f"unknown capture kind(s): {sorted(bad)}; valid: {sorted(VALID_CAPTURE)}")
