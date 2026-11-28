@@ -86,6 +86,48 @@ See [DESIGN.md](DESIGN.md) for the full rationale behind each milestone.
 
 ---
 
+## Real use (added 2026-11-28)
+
+From here on, Kinescope gets put to work on real workloads before it gets new features. A
+milestone in this section is done when three things hold. The tool runs on a real workload
+on a schedule, not in a demo script. Nothing load-bearing is mocked: recorded fixtures are
+fine only when a live run made them and can remake them. And a result from that use is
+published here. It's part of one plan across my tools. Shared plumbing comes first: gatecheck
+on httpx with a public API, `kinescope.patch()`, whole applications as gatecheck targets, and
+probability and command graders. Then Sooth, my forecasting bot, and Countercheck, my
+store-chatbot checker, become the first hosts.
+
+- [ ] **K1 — `kinescope.patch()`.** Inside a session, record every `httpx.Client` and
+  `httpx.AsyncClient` created, so libraries that build their own clients (litellm, the
+  OpenAI and Anthropic SDKs) are recorded without `http_client()`. Redaction also strips the
+  query parameters `key`, `api_key`, `access_token` and `token`, and an export refuses to
+  write a bundle that still contains a configured key's value.
+  **Test:** a litellm `acompletion` call and an `openai.AsyncOpenAI` call, neither built with
+  `http_client()`, record and replay offline, and Sooth's model rotation runs under
+  `patch()` and replays offline.
+- [ ] **K2 — Every Sooth run recorded.** Sooth's GitHub Actions runs record under `patch()`
+  and upload each bundle encrypted (Sooth's repo is public).
+  **Test:** a real tournament run's bundle replays offline to the same forecasts, and
+  forking one question at its second model call works.
+- [ ] **K3 — Countercheck's checks recorded.** Each store check's bundle is kept with its
+  report, so a disputed finding can be re-run.
+  **Test:** a past check's grading replays offline to the same findings.
+- [ ] **K4 — One record/replay layer.** Toroid's `RecordedLLM` and Congruent's
+  `ScriptedRewriter` move onto Kinescope bundles, and the old classes are deleted.
+  **Test:** both repos' recorded tests pass on bundles a live run can regenerate.
+- [ ] **K5 — pytest plugin.** A `kinescope` fixture that replays a named bundle, or records
+  it with `--kinescope-record`. K4's two repos are its first users.
+- [ ] **K6 — Newline-delimited stdio adapter.** For recording CLI agents speaking JSON over
+  stdio. Witan needs it for its protocol cassettes.
+
+**Kinescope and Weft.** Both record and replay, so the boundary is stated here. Kinescope
+records what a Python program said and heard: model and tool I/O, byte for byte, and
+forkable. Weft, in Wyrd, records what a run was allowed to do and did: grants, principals
+and effects, in a verifiable hash chain. A Weft journal entry can cite a Kinescope bundle by
+its hash. Neither takes over the other's job.
+
+---
+
 **North star:** a developer records a failing agent run, scrubs the timeline to the
 step where it went wrong, forks-and-overrides that single decision, and watches the
 branched run succeed — all reproduced bit-for-bit from one local trace. If that loop
