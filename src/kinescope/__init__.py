@@ -22,16 +22,20 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from ._version import __version__
 from .branch import fork
 from .diff import diff_snapshots, json_diff
-from .engine import async_http_client, http_client, record, replay, snapshot
-from .export import export_bundle, export_otel, import_bundle  # otel imported lazily, when called
+from .engine import async_http_client, http_client, patch, record, replay, snapshot
+from .export import (  # otel imported lazily, when called
+    SecretLeakError,
+    export_bundle,
+    export_otel,
+    import_bundle,
+)
 from .intercept import instrument_tools, tool
 from .model import Event, Run, Snapshot
 from .session import DivergenceError, Session, active_session
 from .store import LocalStore, TraceStore
-
-__version__ = "0.0.3"
 
 
 def ui(
@@ -55,6 +59,7 @@ __all__ = [
     "fork",
     "http_client",
     "async_http_client",
+    "patch",
     "tool",
     "instrument_tools",
     "snapshot",
@@ -71,6 +76,7 @@ __all__ = [
     "Run",
     "Snapshot",
     "DivergenceError",
+    "SecretLeakError",
     "active_session",
     "__version__",
 ]

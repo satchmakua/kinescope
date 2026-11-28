@@ -19,6 +19,55 @@ BoundaryKind = Literal["llm", "tool", "clock", "rng", "retrieval"]
 # Headers stripped from STORED payloads (secrets must never hit disk). See §6.6.
 REDACT_HEADERS = {"authorization", "x-api-key", "x-goog-api-key", "api-key", "cookie"}
 
+# A request header whose name contains one of these is stripped too. Recording clients a
+# library built (kinescope.patch()) means meeting auth headers nobody listed in advance:
+# `proxy-authorization`, `x-openrouter-token`, `ocp-apim-subscription-key`, `x-hub-signature`.
+# Deliberately broad: request headers are neither part of a call's identity nor served back
+# on replay, so stripping one too many costs nothing.
+REDACT_HEADER_FRAGMENTS = (
+    "auth",
+    "key",
+    "token",
+    "secret",
+    "password",
+    "cookie",
+    "signature",
+    "credential",
+)
+
+# Response headers that carry a credential back. Kept narrow: replay re-serves response
+# headers, and ones like `x-ratelimit-remaining-tokens` are data, not secrets.
+REDACT_RESPONSE_HEADERS = {"set-cookie"}
+
+# Query parameters whose values are stripped from the stored URL and left out of a call's
+# identity (some APIs take the key as `?key=`; a presigned URL carries a signature). Matched
+# case-insensitively by exact name, not by pattern: these values leave the identity, so a
+# broad match would make different calls look the same (`?page_token=` is a cursor, not a
+# credential).
+REDACT_QUERY_PARAMS = frozenset(
+    {
+        "key",
+        "api_key",
+        "apikey",
+        "api-key",
+        "access_token",
+        "token",
+        "auth_token",
+        "refresh_token",
+        "id_token",
+        "client_secret",
+        "password",
+        "secret",
+        "sig",
+        "signature",
+        "x-amz-signature",
+        "x-amz-security-token",
+        "x-amz-credential",
+        "x-goog-signature",
+        "x-goog-credential",
+    }
+)
+
 
 def new_run_id() -> str:
     """Lexicographically sortable run id: zero-padded ms epoch + random suffix."""
@@ -81,4 +130,4 @@ class Run:
     overrides: list[dict[str, Any]] = field(default_factory=list)
     sdk_versions: dict[str, str] = field(default_factory=dict)
     divergences: list[dict[str, Any]] = field(default_factory=list)
-    capture: list[str] = field(default_factory=list)  # stdlib kinds patched (clock/rng/uuid)
+    capture: list[str] = field(default_factory=list)  # capture kinds: clock/rng/uuid, httpx

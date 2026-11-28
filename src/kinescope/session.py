@@ -48,6 +48,7 @@ class Session:
         self._lock = threading.Lock()
         self.snapshot_fn: Callable[[], Any] | None = None  # auto-snapshot after each LLM event
         self.fork_at = -1  # branch mode: replay seq<=fork_at (incl. the override), live after
+        self._close_hooks: list[Callable[[], None]] = []  # undo patches installed after it opened
 
     # --- identity / lifecycle -----------------------------------------------
 
@@ -69,6 +70,14 @@ class Session:
 
     def deactivate(self, token: Any) -> None:
         _active.reset(token)
+
+    def on_close(self, hook: Callable[[], None]) -> None:
+        """Run `hook` when the session closes (used to undo a patch installed after it opened)."""
+        self._close_hooks.append(hook)
+
+    def run_close_hooks(self) -> None:
+        while self._close_hooks:
+            self._close_hooks.pop()()
 
     # --- sequencing & nesting ------------------------------------------------
 

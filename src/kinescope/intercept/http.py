@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import json
+from contextvars import ContextVar
 from time import perf_counter
 from time import time as _wall
 from typing import Any
@@ -20,12 +21,24 @@ from typing import Any
 import httpx
 
 from ..adapters import normalize_meta
-from ..model import REDACT_HEADERS, Event, canon_hash
+from ..model import (
+    REDACT_HEADER_FRAGMENTS,
+    REDACT_HEADERS,
+    REDACT_QUERY_PARAMS,
+    REDACT_RESPONSE_HEADERS,
+    Event,
+    canon_hash,
+)
 from ..session import Session
 
 # Stored response headers that would corrupt a re-materialized body (we store the
 # already-decoded content), so we drop them when reconstructing the Response.
 _STRIP_RESP_HEADERS = {"content-encoding", "content-length", "transfer-encoding"}
+
+# True while a Kinescope transport is calling the transport it wraps. A transport can send
+# through another httpx client, or wrap one of ours; under patch() that inner hop would be
+# wrapped as well. One request is one event, so the inner hop passes straight through.
+_inside: ContextVar[bool] = ContextVar("kinescope_inside_transport", default=False)
 
 
 def _decode_body(body: bytes) -> Any:
@@ -40,15 +53,44 @@ def _decode_body(body: bytes) -> Any:
             return {"__b64__": base64.b64encode(body).decode("ascii")}
 
 
+def _is_secret_header(name: str) -> bool:
+    lowered = name.lower()
+    return lowered in REDACT_HEADERS or any(part in lowered for part in REDACT_HEADER_FRAGMENTS)
+
+
 def _redact(headers: dict[str, str]) -> dict[str, str]:
-    return {k: ("<redacted>" if k.lower() in REDACT_HEADERS else v) for k, v in headers.items()}
+    return {k: ("<redacted>" if _is_secret_header(k) else v) for k, v in headers.items()}
+
+
+def _redacted_url(url: httpx.URL) -> str:
+    """The URL as stored and hashed: credentials in it lose their values.
+
+    That covers the query parameters in REDACT_QUERY_PARAMS and a `user:password@` in front
+    of the host. The path is left alone. A URL with nothing to redact comes back exactly as
+    sent, so recordings made before this existed keep matching.
+    """
+    items = url.params.multi_items()
+    has_secret_param = any(name.lower() in REDACT_QUERY_PARAMS for name, _ in items)
+    if not has_secret_param and not url.userinfo:
+        return str(url)
+    out = url
+    if url.userinfo:
+        out = out.copy_with(userinfo=b"REDACTED")
+    if has_secret_param:
+        kept = tuple((n, "REDACTED" if n.lower() in REDACT_QUERY_PARAMS else v) for n, v in items)
+        out = out.copy_with(query=str(httpx.QueryParams(kept)).encode("ascii"))
+    return str(out)
 
 
 def _identity(request: httpx.Request) -> dict[str, Any]:
-    """The match key for replay: method + url + body, deliberately header-free (§4.2)."""
+    """The match key for replay: method + url + body, deliberately header-free (§4.2).
+
+    The URL is the redacted one: a key in the query string is no more part of a call's
+    identity than a key in a header, so a recording replays for someone holding another.
+    """
     return {
         "method": request.method,
-        "url": str(request.url),
+        "url": _redacted_url(request.url),
         "body": _decode_body(request.content),
     }
 
@@ -57,8 +99,20 @@ def _full_payload(request: httpx.Request) -> dict[str, Any]:
     return {**_identity(request), "headers": _redact(dict(request.headers))}
 
 
-def _sanitized_headers(headers: httpx.Headers) -> dict[str, str]:
-    return {k: v for k, v in headers.items() if k.lower() not in _STRIP_RESP_HEADERS}
+def _live_headers(headers: httpx.Headers) -> list[tuple[str, str]]:
+    """The response headers handed back to the caller while recording.
+
+    Everything the server sent except the framing headers, which no longer describe the
+    already-decoded body. Repeated headers stay separate, and `Set-Cookie` is kept: recording
+    must not change what the program sees.
+    """
+    return [(k, v) for k, v in headers.multi_items() if k.lower() not in _STRIP_RESP_HEADERS]
+
+
+def _stored_headers(headers: httpx.Headers) -> dict[str, str]:
+    """The response headers written to the recording: no framing headers, no credentials."""
+    drop = _STRIP_RESP_HEADERS | REDACT_RESPONSE_HEADERS
+    return {k: v for k, v in headers.items() if k.lower() not in drop}
 
 
 def _replay_response(
@@ -84,7 +138,7 @@ def _persist(
     dur_ms: float,
     input_hash: str,
 ) -> None:
-    meta = normalize_meta(str(request.url), _decode_body(request.content), raw)
+    meta = normalize_meta(_redacted_url(request.url), _decode_body(request.content), raw)
     meta["http.status"] = status_code
     meta["resp_headers"] = headers
     s.record_event(
@@ -112,21 +166,28 @@ class KinescopeTransport(httpx.BaseTransport):
         self._s = session
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
-        if self._s.suppressed():  # nested inside a recorded tool body
+        # Nested inside a recorded tool body, or inside another Kinescope transport.
+        if self._s.suppressed() or _inside.get():
             return self._inner.handle_request(request)
+        request.read()  # a streamed or multipart body has to be in memory to be hashed
         seq = self._s.next_seq()
         input_hash = canon_hash(_identity(request))
         if self._s.should_replay(seq):
             return _replay_response(self._s, seq, request, input_hash)
 
-        request.read()
         t0 = perf_counter()
-        resp = self._inner.handle_request(request)
-        raw = resp.read()
+        token = _inside.set(True)
+        try:
+            resp = self._inner.handle_request(request)
+            raw = resp.read()
+        finally:
+            _inside.reset(token)
         dur_ms = (perf_counter() - t0) * 1000.0
-        headers = _sanitized_headers(resp.headers)
-        _persist(self._s, seq, request, resp.status_code, raw, headers, dur_ms, input_hash)
-        return httpx.Response(resp.status_code, headers=headers, content=raw, request=request)
+        stored = _stored_headers(resp.headers)
+        _persist(self._s, seq, request, resp.status_code, raw, stored, dur_ms, input_hash)
+        return httpx.Response(
+            resp.status_code, headers=_live_headers(resp.headers), content=raw, request=request
+        )
 
     def close(self) -> None:
         self._inner.close()
@@ -140,21 +201,27 @@ class KinescopeAsyncTransport(httpx.AsyncBaseTransport):
         self._s = session
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        if self._s.suppressed():
+        if self._s.suppressed() or _inside.get():
             return await self._inner.handle_async_request(request)
+        await request.aread()  # a streamed or multipart body has to be in memory to be hashed
         seq = self._s.next_seq()
         input_hash = canon_hash(_identity(request))
         if self._s.should_replay(seq):
             return _replay_response(self._s, seq, request, input_hash)
 
-        await request.aread()
         t0 = perf_counter()
-        resp = await self._inner.handle_async_request(request)
-        raw = await resp.aread()
+        token = _inside.set(True)
+        try:
+            resp = await self._inner.handle_async_request(request)
+            raw = await resp.aread()
+        finally:
+            _inside.reset(token)
         dur_ms = (perf_counter() - t0) * 1000.0
-        headers = _sanitized_headers(resp.headers)
-        _persist(self._s, seq, request, resp.status_code, raw, headers, dur_ms, input_hash)
-        return httpx.Response(resp.status_code, headers=headers, content=raw, request=request)
+        stored = _stored_headers(resp.headers)
+        _persist(self._s, seq, request, resp.status_code, raw, stored, dur_ms, input_hash)
+        return httpx.Response(
+            resp.status_code, headers=_live_headers(resp.headers), content=raw, request=request
+        )
 
     async def aclose(self) -> None:
         await self._inner.aclose()

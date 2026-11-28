@@ -43,11 +43,16 @@ def record(
     ctx: typer.Context,
     label: str = typer.Option("run", help="Run label."),
     store: str = typer.Option(".kinescope", help="Trace store directory."),
-    capture: str = typer.Option("", help="Stdlib capture: any of clock,rng,uuid or 'all'."),
+    capture: str = typer.Option(
+        "",
+        help="Extra capture: httpx (every httpx client the script uses), "
+        "and any of clock,rng,uuid or 'all' for those three.",
+    ),
 ) -> None:
     """Record an agent script: `kinescope record -- python your_agent.py [args]`.
 
-    The script must build its client with `kinescope.http_client()` and must NOT call
+    The script builds its client with `kinescope.http_client()`, or you pass
+    `--capture httpx` to record every httpx client it uses as it is. It must NOT call
     `kinescope.record()` itself (this command provides the session).
     """
     script, argv = split_command(ctx.args)
@@ -176,11 +181,20 @@ def export_cmd(
     run_id: str,
     path: str = typer.Argument(..., help="Output bundle path (.zip)."),
     store: str = typer.Option(".kinescope", help="Trace store directory."),
+    no_secret_scan: bool = typer.Option(
+        False,
+        "--no-secret-scan",
+        help="Export even if the bundle contains the value of a credential-looking env var.",
+    ),
 ) -> None:
     """Export a run to a portable, shareable bundle (events + snapshots + blobs)."""
-    from .export.bundle import export_bundle
+    from .export.bundle import SecretLeakError, export_bundle
 
-    out = export_bundle(run_id, path, LocalStore(store))
+    try:
+        out = export_bundle(run_id, path, LocalStore(store), scan_env=not no_secret_scan)
+    except SecretLeakError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1) from exc
     console.print(f"wrote {out} ({out.stat().st_size:,} bytes)")
 
 

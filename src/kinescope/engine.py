@@ -12,8 +12,12 @@ from typing import Any
 
 import httpx
 
+from ._version import __version__
+from .intercept import httpx_patch
+from .intercept.capture import CapturePatcher
 from .intercept.http import KinescopeAsyncTransport, KinescopeTransport
-from .intercept.stdlib import StdlibPatcher, normalize_capture
+from .intercept.httpx_patch import HTTPX, HttpxPatcher
+from .intercept.stdlib import normalize_capture
 from .model import Run, new_run_id
 from .session import Policy, Session, active_session
 from .store.base import TraceStore
@@ -21,7 +25,7 @@ from .store.local import LocalStore
 
 
 def _versions() -> dict[str, str]:
-    vers = {"kinescope": "0.0.1", "python": platform.python_version()}
+    vers = {"kinescope": __version__, "python": platform.python_version()}
     with contextlib.suppress(Exception):
         import anthropic  # type: ignore
 
@@ -41,6 +45,7 @@ def record(
     """Record the nondeterministic boundaries of the agent code run inside this block.
 
     `capture` opts into stdlib interception: any of "clock", "rng", "uuid" (or "all").
+    `capture=["httpx"]` records every httpx client in the process, as `patch()` does.
     Tool boundaries (`@kinescope.tool`) and HTTP/LLM boundaries are always captured.
     `snapshot` is an optional zero-arg callable; if given, agent state is auto-snapshotted
     after every LLM event (in addition to any explicit `kinescope.snapshot()` calls).
@@ -58,10 +63,10 @@ def record(
     store.create_run(run)
     ses = Session(store=store, run=run, mode="record", policy=policy)
     ses.snapshot_fn = snapshot
-    patcher = StdlibPatcher(ses, capture_kinds)
+    patcher = CapturePatcher(ses, capture_kinds)
     token = ses.activate()
-    patcher.install()
     try:
+        patcher.install()  # inside the try: a failed install must still be undone below
         yield ses
         if run.status == "recording":
             run.status = "complete"
@@ -69,6 +74,7 @@ def record(
         run.status = "error"
         raise
     finally:
+        ses.run_close_hooks()
         patcher.uninstall()
         store.update_run(run)
         store.commit()  # flush buffered events durably
@@ -92,17 +98,40 @@ def replay(
     run.divergences = []  # fresh divergence report for this replay
     recorded = store.events(run_id)
     ses = Session(store=store, run=run, mode="replay", policy=policy, recorded=recorded)
-    patcher = StdlibPatcher(ses, run.capture)
+    patcher = CapturePatcher(ses, run.capture)
     token = ses.activate()
-    patcher.install()
     try:
+        patcher.install()  # inside the try: a failed install must still be undone below
         yield ses
         ses.finalize_replay()  # surface any recorded events the agent didn't reach
     finally:
+        ses.run_close_hooks()
         patcher.uninstall()
         store.update_run(run)
         store.commit()  # flush buffered events durably
         ses.deactivate(token)
+
+
+def patch() -> None:
+    """Record every httpx client in the process through the active session.
+
+    For clients you don't construct: libraries build their own (litellm, the OpenAI and
+    Anthropic SDKs) and often cache them, so there's nowhere to pass `http_client()`. Call
+    this inside `record()`; the run remembers it, so `replay()` and `fork()` re-apply it on
+    their own. It is undone when the session closes. Calling it again is a no-op.
+
+    Only httpx traffic is seen. Requests made with `requests`, raw aiohttp, or from a
+    subprocess never reach the session.
+    """
+    ses = active_session()
+    if ses is None:
+        raise RuntimeError("kinescope.patch() must be called inside record()/replay()")
+    if not httpx_patch.installed_for(ses):
+        patcher = HttpxPatcher(ses)
+        patcher.install()
+        ses.on_close(patcher.uninstall)
+    if ses.mode != "replay" and HTTPX not in ses.run.capture:
+        ses.run.capture.append(HTTPX)  # persisted when the session closes
 
 
 def http_client(*, inner: httpx.BaseTransport | None = None, **kwargs: Any) -> httpx.Client:

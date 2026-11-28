@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .._version import __version__
 from ..model import Event
 from ..store.base import TraceStore
 from ..store.local import LocalStore
@@ -52,7 +53,7 @@ def export_otel(
         from opentelemetry import trace
 
         tracer_provider = trace.get_tracer_provider()
-    tracer = tracer_provider.get_tracer("kinescope", "0.0.1")
+    tracer = tracer_provider.get_tracer("kinescope", __version__)
 
     emitted = 0
     with tracer.start_as_current_span(

@@ -97,14 +97,25 @@ on httpx with a public API, `kinescope.patch()`, whole applications as gatecheck
 probability and command graders. Then Sooth, my forecasting bot, and Countercheck, my
 store-chatbot checker, become the first hosts.
 
-- [ ] **K1 — `kinescope.patch()`.** Inside a session, record every `httpx.Client` and
-  `httpx.AsyncClient` created, so libraries that build their own clients (litellm, the
+- [x] **K1 — `kinescope.patch()`.** Inside a session, record every `httpx.Client` and
+  `httpx.AsyncClient` in the process, so libraries that build their own clients (litellm, the
   OpenAI and Anthropic SDKs) are recorded without `http_client()`. Redaction also strips the
   query parameters `key`, `api_key`, `access_token` and `token`, and an export refuses to
   write a bundle that still contains a configured key's value.
   **Test:** a litellm `acompletion` call and an `openai.AsyncOpenAI` call, neither built with
   `http_client()`, record and replay offline, and Sooth's model rotation runs under
   `patch()` and replays offline.
+  *Done 2026-11-28 (0.0.4, ADR-0003).* Both library tests are in
+  `tests/test_patch_libraries.py`. Sooth's rotation recorded three calls across two models
+  against a local stub and replayed them with the stub gone: same answers, no divergences,
+  no API key on disk. The hook is where a client picks its transport, because litellm sends
+  through its own aiohttp-backed transport and caches its clients, which the two simpler
+  hooks would have missed. It is also a capture kind, so
+  `kinescope record --capture httpx -- python agent.py` records a script as it is.
+  *What it found for K2:* Sooth's news fetch and its Metaculus calls go through `requests`,
+  which `patch()` can't see, so a whole run won't replay until those go through httpx or are
+  wrapped as tools. Concurrent forecasts can also reorder between record and replay, which
+  is flagged, not repaired.
 - [ ] **K2 — Every Sooth run recorded.** Sooth's GitHub Actions runs record under `patch()`
   and upload each bundle encrypted (Sooth's repo is public).
   **Test:** a real tournament run's bundle replays offline to the same forecasts, and

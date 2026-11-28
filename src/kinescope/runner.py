@@ -1,10 +1,11 @@
 """In-process agent runner for the CLI `record` / `replay` / `fork` commands.
 
 `kinescope record -- python your_agent.py [args]` runs the script's `__main__` inside an active
-Kinescope session, so its boundaries are captured. The contract: the script builds its LLM
-client with `kinescope.http_client()` and does NOT open its own `kinescope.record()` (the runner
-provides the session). Running in-process — not a subprocess — is what lets the session's
-contextvar and transport reach the agent's calls.
+Kinescope session, so its boundaries are captured. The contract: the script either builds
+its LLM client with `kinescope.http_client()`, or is recorded with `--capture httpx`, which
+records every httpx client it uses and needs no Kinescope code in the script. Either way it
+does NOT open its own `kinescope.record()` (the runner provides the session). Running
+in-process — not a subprocess — is what lets the session reach the agent's calls.
 """
 
 from __future__ import annotations

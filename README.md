@@ -16,7 +16,7 @@ Kinescope records the **nondeterministic frontier** of an agent (LLM calls, tool
 - **Proven on real calls:** three genuine runs are recorded and committed as bundles that replay **offline, bit-for-bit** in CI — hosted **Anthropic** and **Gemini** calls, plus a **local Ollama** model (no key, no network). See `examples/fixtures/real_*_run.zip`; regenerate with `python examples/live_record.py` / `live_gemini_record.py` / `live_ollama_record.py`.
 - **Interoperable:** event metadata follows the **OpenTelemetry GenAI** conventions, so any recorded run exports as `gen_ai.*` spans (`kinescope export-otel`) into existing observability backends (Phoenix, Langfuse, …).
 
-**Status:** **feature-complete** — deterministic record→replay across the full nondeterministic frontier (LLM calls — sync, async, SSE streaming; `@kinescope.tool` calls; opt-in clock/RNG/UUID), an honest divergence detector, state snapshots with per-step diffs, **counterfactual branching** (`fork` at any step, override one event, run the tail live), a **timeline TUI**, a full **CLI runner** (`record`/`replay`/`fork` your agent script), three providers (Anthropic, OpenAI, Gemini), a **real recorded Anthropic run** that replays offline, OpenTelemetry export, a MongoDB backend, and shareable trace bundles. 62 offline tests. See [ROADMAP.md](ROADMAP.md).
+**Status:** **feature-complete** — deterministic record→replay across the full nondeterministic frontier (LLM calls — sync, async, SSE streaming; `@kinescope.tool` calls; opt-in clock/RNG/UUID), an honest divergence detector, state snapshots with per-step diffs, **counterfactual branching** (`fork` at any step, override one event, run the tail live), a **timeline TUI**, a full **CLI runner** (`record`/`replay`/`fork` your agent script), three providers (Anthropic, OpenAI, Gemini), a **real recorded Anthropic run** that replays offline, OpenTelemetry export, a MongoDB backend, shareable trace bundles, and `kinescope.patch()` for recording clients a library built. 92 offline tests. See [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -116,6 +116,68 @@ print(branch.run_id)                       # a new child run, linked to its pare
 For async agents use `kinescope.async_http_client()` with `anthropic.AsyncAnthropic`.
 Streaming (`messages.stream(...)`) is captured and replayed automatically.
 
+### Record code you didn't write
+
+`http_client()` needs you to build the client. Libraries such as litellm build their own
+and cache them, so there's nowhere to pass one. `kinescope.patch()` records every httpx
+client in the process while the session is open, whoever built it and whenever:
+
+```python
+import asyncio
+
+import kinescope, litellm
+
+async def ask():
+    reply = await litellm.acompletion(model="openrouter/...", messages=[...])
+    return reply.choices[0].message.content
+
+async def record_it():
+    with kinescope.record("forecast") as rec:
+        kinescope.patch()                  # every httpx client in the process
+        await ask()
+    return rec.run_id
+
+async def replay_it(run_id):
+    with kinescope.replay(run_id) as rep:  # the run remembers patch(): nothing to add
+        await ask()                        # answered from the recording, offline
+    assert not rep.divergences
+
+run_id = asyncio.run(record_it())
+asyncio.run(replay_it(run_id))
+```
+
+A script that has never heard of Kinescope records from the command line:
+
+```bash
+kinescope record --capture httpx -- python your_agent.py
+kinescope replay <run-id> -- python your_agent.py
+```
+
+This is tested against the OpenAI SDK and against litellm's own aiohttp-backed client, and
+it records my forecasting bot's model rotation. A request is one event however the
+transports are stacked. What it can't see: anything that doesn't go through httpx
+(`requests`, raw aiohttp, a subprocess).
+
+**What is kept out of recordings, and what isn't.**
+
+- **Request headers that look like credentials are stripped** by name, including ones
+  nobody listed in advance (`proxy-authorization`, `x-openrouter-token`,
+  `ocp-apim-subscription-key`).
+- **Credentials in the URL are stripped**, and they aren't part of a call's identity, so a
+  recording replays for someone holding a different key. That covers a `user:password@` in
+  front of the host and the query parameters `key`, `api_key`, `access_token`, `token`,
+  `client_secret`, `refresh_token`, `password`, `sig`, `signature` and the AWS and Google
+  presigned-URL parameters. The full list is `REDACT_QUERY_PARAMS` in `model.py`.
+- **`Set-Cookie` is not stored.** Your program still receives it while recording. A replay
+  sets no cookies.
+- **Request and response bodies and URL paths are not redacted.** A key sent in a JSON
+  body, a token in a path, or a secret a server echoes back is stored as it is. Recordings
+  stay on your machine by default, and the check comes at the point of sharing:
+  `kinescope export` refuses to write a bundle that contains the value of any
+  credential-looking environment variable (as it is, JSON-escaped or URL-encoded), and
+  names the variable and the event. It can only find values that are in the environment it
+  runs in, or that you pass with `secrets=`.
+
 ### Commands
 
 | Command | What it does |
@@ -123,6 +185,7 @@ Streaming (`messages.stream(...)`) is captured and replayed automatically.
 | `python examples\record_demo.py` | Run the offline record→replay demo |
 | `kinescope ls` | List recorded runs |
 | `kinescope show <id> [--step k]` | Inspect a run's events / per-step I/O |
+| `kinescope record --capture httpx -- python agent.py` | Record a script as it is, with no Kinescope code in it |
 | `pytest` | Run the tests |
 | `ruff check . && mypy src` | Lint + typecheck |
 
@@ -140,9 +203,12 @@ Streaming (`messages.stream(...)`) is captured and replayed automatically.
 
 Determinism is guaranteed **at recorded boundaries**, and leaks are *surfaced*, not hidden — the divergence detector flags input/order/count mismatches (`strict` raises, `warn` continues). Known limits:
 
-- **One recording context per run.** The active session is a contextvar, so boundaries on worker threads that don't inherit it are **not captured** — and since they never enter the sequence, the detector can't flag them. Single-thread or `asyncio` (tasks inherit the context) is the supported model.
+- **One recording context per run.** The active session is a contextvar, so tool and clock/RNG boundaries on worker threads that don't inherit it are **not captured** — and since they never enter the sequence, the detector can't flag them. HTTP is the exception: a client from `http_client()`, or any client under `patch()`, is bound to the session and records on every thread. One gap remains: while a recorded tool body is running, nested boundaries are suppressed for the whole session, so an HTTP call made on another thread during that time isn't recorded. Single-thread or `asyncio` (tasks inherit the context) is the supported model for the rest.
+- **`patch()` sees httpx only.** Calls made with `requests`, raw aiohttp, or from a subprocess never reach the session. If one of them feeds a prompt, replay diverges there and says so. It hooks a private httpx method (`_transport_for_url`, present in httpx 0.27–0.29) and fails loudly if a future httpx removes it.
 - **Concurrent boundary ordering** (`asyncio.gather`) may differ between record and replay; when it does, replay is **flagged, never silently wrong**.
 - **Streaming replays batched** — SSE is reproduced by content, not re-timed.
+- **Responses are buffered whole.** A response is read to the end before it is handed back, so a stream that never ends (a long-lived event subscription) blocks under recording.
+- **Multipart uploads flag on replay.** httpx picks a random multipart boundary for each request, so the body differs between record and replay. The recorded response is still served by position, with an input mismatch reported.
 - **Clock/RNG capture is opt-in** (`record(capture=[...])`); it monkeypatches `time`/`random`/`uuid`, so library calls to those are captured too (and replay deterministically as long as the library's call pattern is stable).
 - **Throughput:** inline (clock/RNG) events record at ~20k–190k/s (cache-warmth dependent) and replay faster — 10k events record+replay in well under a second; tool/LLM events are bound by per-payload blob writes (~1k/s for distinct payloads; identical payloads dedup for free).
 
