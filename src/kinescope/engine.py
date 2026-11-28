@@ -12,6 +12,7 @@ from typing import Any
 
 import httpx
 
+from ._version import __version__
 from .intercept import httpx_patch
 from .intercept.capture import CapturePatcher
 from .intercept.http import KinescopeAsyncTransport, KinescopeTransport
@@ -24,7 +25,7 @@ from .store.local import LocalStore
 
 
 def _versions() -> dict[str, str]:
-    vers = {"kinescope": "0.0.1", "python": platform.python_version()}
+    vers = {"kinescope": __version__, "python": platform.python_version()}
     with contextlib.suppress(Exception):
         import anthropic  # type: ignore
 

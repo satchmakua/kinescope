@@ -22,6 +22,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from ._version import __version__
 from .branch import fork
 from .diff import diff_snapshots, json_diff
 from .engine import async_http_client, http_client, patch, record, replay, snapshot
@@ -35,8 +36,6 @@ from .intercept import instrument_tools, tool
 from .model import Event, Run, Snapshot
 from .session import DivergenceError, Session, active_session
 from .store import LocalStore, TraceStore
-
-__version__ = "0.0.3"
 
 
 def ui(

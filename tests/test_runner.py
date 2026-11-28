@@ -85,3 +85,55 @@ def test_cli_fork_from_command_line(tmp_path):
     runs = {r.run_id: r for r in LocalStore(store).list_runs()}
     child = next(r for r in runs.values() if r.parent_run_id == parent)
     assert child.forked_at_seq == 0
+
+
+PLAIN_HTTPX_AGENT = '''
+import os
+
+import httpx
+
+
+def handler(request):
+    # A different answer every run: only a recording can reproduce it.
+    return httpx.Response(200, json={"nonce": os.urandom(8).hex()})
+
+
+def main():
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    print("RESULT", client.get("https://api.example.test/v1/ask").json()["nonce"])
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+
+def test_cli_records_an_unmodified_script_with_capture_httpx(tmp_path):
+    """`--capture httpx` records a script that has never heard of Kinescope, and `replay`
+    re-applies it without being told."""
+    script = tmp_path / "plain_agent.py"
+    script.write_text(PLAIN_HTTPX_AGENT)
+    root = str(tmp_path / ".kinescope")
+    runner = CliRunner()
+
+    rec = runner.invoke(
+        app, ["record", "--store", root, "--capture", "httpx", "--", "python", str(script)]
+    )
+    assert rec.exit_code == 0, rec.output
+    assert "(1 events)" in rec.output
+    recorded = next(line for line in rec.output.splitlines() if line.startswith("RESULT"))
+
+    run = LocalStore(root).list_runs()[0]
+    assert run.capture == ["httpx"]
+
+    rep = runner.invoke(app, ["replay", run.run_id, "--store", root, "--", "python", str(script)])
+    assert rep.exit_code == 0, rep.output
+    assert recorded in rep.output  # the recorded nonce, not a fresh one
+    assert "0 divergences" in rep.output
+
+
+def test_runs_record_the_kinescope_version(tmp_path):
+    store = LocalStore(tmp_path / ".kinescope")
+    with kinescope.record("version", store=store) as rec:
+        pass
+    assert store.get_run(rec.run_id).sdk_versions["kinescope"] == kinescope.__version__

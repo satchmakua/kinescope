@@ -51,7 +51,8 @@ def record(
 ) -> None:
     """Record an agent script: `kinescope record -- python your_agent.py [args]`.
 
-    The script must build its client with `kinescope.http_client()` and must NOT call
+    The script builds its client with `kinescope.http_client()`, or you pass
+    `--capture httpx` to record every httpx client it uses as it is. It must NOT call
     `kinescope.record()` itself (this command provides the session).
     """
     script, argv = split_command(ctx.args)
