@@ -11,6 +11,7 @@ import gzip
 import hashlib
 import json
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -58,7 +59,11 @@ class LocalStore:
         self.root = Path(root)
         self.blobs = self.root / "blobs"
         self.blobs.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(self.root / "index.db")
+        # One connection shared by every thread that records through this store (a harness
+        # may run tasks on a thread pool). sqlite3 forbids that by default; the lock below
+        # serializes every statement instead, which is what makes sharing it safe.
+        self.db = sqlite3.connect(self.root / "index.db", check_same_thread=False)
+        self._lock = threading.RLock()
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(_SCHEMA)
@@ -86,81 +91,89 @@ class LocalStore:
     # --- runs ----------------------------------------------------------------
 
     def create_run(self, run: Run) -> None:
-        self.db.execute(
-            "INSERT OR REPLACE INTO runs VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (
-                run.run_id,
-                run.label,
-                run.created_at,
-                run.status,
-                run.parent_run_id,
-                run.forked_at_seq,
-                json.dumps(run.overrides),
-                json.dumps(run.sdk_versions),
-                json.dumps(run.divergences),
-                json.dumps(run.capture),
-            ),
-        )
-        self.db.commit()
+        with self._lock:
+            self.db.execute(
+                "INSERT OR REPLACE INTO runs VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (
+                    run.run_id,
+                    run.label,
+                    run.created_at,
+                    run.status,
+                    run.parent_run_id,
+                    run.forked_at_seq,
+                    json.dumps(run.overrides),
+                    json.dumps(run.sdk_versions),
+                    json.dumps(run.divergences),
+                    json.dumps(run.capture),
+                ),
+            )
+            self.db.commit()
 
     update_run = create_run  # INSERT OR REPLACE handles both
 
     def get_run(self, run_id: str) -> Run:
-        row = self.db.execute("SELECT * FROM runs WHERE run_id=?", (run_id,)).fetchone()
-        if row is None:
-            raise KeyError(f"no such run: {run_id}")
-        return _row_to_run(row)
+        with self._lock:
+            row = self.db.execute("SELECT * FROM runs WHERE run_id=?", (run_id,)).fetchone()
+            if row is None:
+                raise KeyError(f"no such run: {run_id}")
+            return _row_to_run(row)
 
     def list_runs(self) -> list[Run]:
-        rows = self.db.execute("SELECT * FROM runs ORDER BY created_at DESC").fetchall()
-        return [_row_to_run(r) for r in rows]
+        with self._lock:
+            rows = self.db.execute("SELECT * FROM runs ORDER BY created_at DESC").fetchall()
+            return [_row_to_run(r) for r in rows]
 
     # --- events --------------------------------------------------------------
 
     def append_event(self, ev: Event) -> None:
-        # No per-event commit: it's the hot path (one fsync per boundary throttled record
-        # to ~700/s). Events are buffered on the connection and flushed by commit(), which
-        # the engine calls when the session closes. A crashed recording loses its in-flight
-        # tail — acceptable for a debugger; the win is ~10–50× record throughput.
-        self.db.execute(
-            "INSERT OR REPLACE INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            (
-                ev.run_id,
-                ev.seq,
-                ev.kind,
-                ev.name,
-                ev.input_hash,
-                ev.input_ref,
-                ev.output_ref,
-                ev.status,
-                ev.ts_wall,
-                ev.dur_ms,
-                json.dumps(ev.meta),
-            ),
-        )
+        with self._lock:
+            # No per-event commit: it's the hot path (one fsync per boundary throttled record
+            # to ~700/s). Events are buffered on the connection and flushed by commit(), which
+            # the engine calls when the session closes. A crashed recording loses its in-flight
+            # tail — acceptable for a debugger; the win is ~10–50× record throughput.
+            self.db.execute(
+                "INSERT OR REPLACE INTO events VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    ev.run_id,
+                    ev.seq,
+                    ev.kind,
+                    ev.name,
+                    ev.input_hash,
+                    ev.input_ref,
+                    ev.output_ref,
+                    ev.status,
+                    ev.ts_wall,
+                    ev.dur_ms,
+                    json.dumps(ev.meta),
+                ),
+            )
 
     def commit(self) -> None:
-        self.db.commit()
+        with self._lock:
+            self.db.commit()
 
     def events(self, run_id: str) -> list[Event]:
-        rows = self.db.execute(
-            "SELECT * FROM events WHERE run_id=? ORDER BY seq", (run_id,)
-        ).fetchall()
-        return [_row_to_event(r) for r in rows]
+        with self._lock:
+            rows = self.db.execute(
+                "SELECT * FROM events WHERE run_id=? ORDER BY seq", (run_id,)
+            ).fetchall()
+            return [_row_to_event(r) for r in rows]
 
     # --- snapshots -----------------------------------------------------------
 
     def put_snapshot(self, snap: Snapshot) -> None:
-        self.db.execute(
-            "INSERT OR REPLACE INTO snapshots VALUES (?,?,?,?)",
-            (snap.run_id, snap.after_seq, snap.state_ref, snap.label),
-        )
+        with self._lock:
+            self.db.execute(
+                "INSERT OR REPLACE INTO snapshots VALUES (?,?,?,?)",
+                (snap.run_id, snap.after_seq, snap.state_ref, snap.label),
+            )
 
     def snapshots(self, run_id: str) -> list[Snapshot]:
-        rows = self.db.execute(
-            "SELECT * FROM snapshots WHERE run_id=? ORDER BY after_seq", (run_id,)
-        ).fetchall()
-        return [Snapshot(r["run_id"], r["after_seq"], r["state_ref"], r["label"]) for r in rows]
+        with self._lock:
+            rows = self.db.execute(
+                "SELECT * FROM snapshots WHERE run_id=? ORDER BY after_seq", (run_id,)
+            ).fetchall()
+            return [Snapshot(r["run_id"], r["after_seq"], r["state_ref"], r["label"]) for r in rows]
 
 
 def _row_to_run(r: sqlite3.Row) -> Run:
