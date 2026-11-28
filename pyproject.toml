@@ -30,6 +30,7 @@ dev = [
   "mypy>=1.11",
   "build>=1.2",
   "mongomock>=4",
+  "litellm>=1.60",  # tests only: patch() against a library that builds its own client
 ]
 
 [project.scripts]
