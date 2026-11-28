@@ -35,14 +35,16 @@ _TARGETS: dict[str, list[tuple[Any, str]]] = {
     "uuid": [(uuid, "uuid4")],
 }
 
-VALID_CAPTURE = frozenset(_TARGETS)
+# "httpx" is a capture kind too, installed by HttpxPatcher (see capture.py). "all" keeps
+# meaning the stdlib kinds: recording every httpx client in the process is its own choice.
+VALID_CAPTURE = frozenset(_TARGETS) | {"httpx"}
 
 
 def normalize_capture(capture: Any) -> list[str]:
     if capture in (None, (), [], ""):
         return []
     if capture == "all":
-        return list(VALID_CAPTURE)
+        return list(_TARGETS)
     kinds = [capture] if isinstance(capture, str) else list(capture)
     bad = set(kinds) - VALID_CAPTURE
     if bad:

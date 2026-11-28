@@ -17,7 +17,7 @@ from time import time as _wall
 from typing import Any
 
 from .engine import _versions
-from .intercept.stdlib import StdlibPatcher
+from .intercept.capture import CapturePatcher
 from .model import Event, Run, new_run_id
 from .session import Policy, Session
 from .store.base import TraceStore
@@ -65,7 +65,7 @@ def fork(
         forked_at_seq=at,
         overrides=[override],
         sdk_versions=_versions(),
-        capture=parent.capture,
+        capture=list(parent.capture),
     )
     store.create_run(child)
     for ev in events[:at]:  # copy the deterministic prefix 0..at-1 verbatim
@@ -80,7 +80,7 @@ def fork(
         recorded=store.events(child.run_id),  # the pre-built prefix 0..at
     )
     ses.fork_at = at
-    patcher = StdlibPatcher(ses, child.capture)
+    patcher = CapturePatcher(ses, child.capture)
     token = ses.activate()
     patcher.install()
     try:
@@ -92,6 +92,7 @@ def fork(
         child.status = "error"
         raise
     finally:
+        ses.run_close_hooks()
         patcher.uninstall()
         store.update_run(child)
         store.commit()  # flush buffered events durably

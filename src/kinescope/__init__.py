@@ -24,7 +24,7 @@ from typing import Any
 
 from .branch import fork
 from .diff import diff_snapshots, json_diff
-from .engine import async_http_client, http_client, record, replay, snapshot
+from .engine import async_http_client, http_client, patch, record, replay, snapshot
 from .export import export_bundle, export_otel, import_bundle  # otel imported lazily, when called
 from .intercept import instrument_tools, tool
 from .model import Event, Run, Snapshot
@@ -55,6 +55,7 @@ __all__ = [
     "fork",
     "http_client",
     "async_http_client",
+    "patch",
     "tool",
     "instrument_tools",
     "snapshot",
