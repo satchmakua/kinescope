@@ -26,8 +26,9 @@ mongo = ["pymongo>=4.8,<5"]
 dev = [
   "kinescope[anthropic,openai,cli,tui,otel]",
   "pytest>=8",
-  "ruff>=0.6",
-  "mypy>=1.11",
+  "ruff>=0.17,<0.18",
+  "mypy>=2.4,<3",
+  "pydoclint>=0.12,<0.13",
   "build>=1.2",
   "mongomock>=4",
   "litellm>=1.60",  # tests only: patch() against a library that builds its own client
@@ -44,11 +45,32 @@ line-length = 100
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B"]
+select = ["E", "F", "I", "UP", "B", "D"]
+ignore = ["D105", "D107"]  # magic methods; __init__ (documented on the class)
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D"]
+"examples/**" = ["D"]
 
 [tool.mypy]
 python_version = "3.11"
+strict = true
+
+[[tool.mypy.overrides]]
+# pymongo comes with the optional `mongo` extra, which the dev install leaves out.
+module = ["pymongo", "pymongo.*"]
 ignore_missing_imports = true
+
+[tool.pydoclint]
+style = "google"
+arg-type-hints-in-docstring = false
+check-return-types = false
+check-yield-types = false
+skip-checking-short-docstrings = false
+exclude = '\.git|\.venv|tests|examples'
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

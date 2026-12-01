@@ -1,6 +1,7 @@
-"""Session: the active record/replay context that every interception adapter funnels
-through. Owns the process-global sequence counter and the divergence detector
-(DESIGN.md §4.1, §6.4).
+"""Session: the active record/replay context that every interception adapter funnels through.
+
+It owns the process-global sequence counter and the divergence detector (DESIGN.md §4.1,
+§6.4).
 """
 
 from __future__ import annotations
@@ -21,15 +22,31 @@ _active: ContextVar[Session | None] = ContextVar("kinescope_active_session", def
 
 
 class DivergenceError(RuntimeError):
-    """Raised under policy='strict' (or on an unrecoverable replay) when replay
-    diverges from the recording."""
+    """Raised under policy='strict' (or on an unrecoverable replay) when replay diverges.
+
+    That is, when the replayed calls differ from the recording.
+    """
 
 
 def active_session() -> Session | None:
+    """Return the session active in this context.
+
+    Returns:
+        The session, or None outside record/replay.
+    """
     return _active.get()
 
 
 class Session:
+    """The state of one record, replay or branch run: its sequence counter and its policy.
+
+    Args:
+        store: The trace store.
+        run: The run.
+        mode: record, replay, or branch (a fork's replayed prefix, then live).
+        policy: What a divergence does: strict raises, warn records it, off ignores it.
+        recorded: The events to replay, for replay and branch.
+    """
     def __init__(
         self,
         store: TraceStore,
@@ -54,10 +71,12 @@ class Session:
 
     @property
     def run_id(self) -> str:
+        """The run's id."""
         return self.run.run_id
 
     @property
     def divergences(self) -> list[dict[str, Any]]:
+        """The divergences found so far."""
         return self.run.divergences
 
     @property
@@ -66,22 +85,42 @@ class Session:
         return self._recorded if self.mode == "replay" else self.store.events(self.run_id)
 
     def activate(self) -> Any:
+        """Make this the active session in the current context.
+
+        Returns:
+            The token that `deactivate` takes.
+        """
         return _active.set(self)
 
     def deactivate(self, token: Any) -> None:
+        """Restore the session that was active before `activate`.
+
+        Args:
+            token: What `activate` returned.
+        """
         _active.reset(token)
 
     def on_close(self, hook: Callable[[], None]) -> None:
-        """Run `hook` when the session closes (used to undo a patch installed after it opened)."""
+        """Run `hook` when the session closes (used to undo a patch installed after it opened).
+
+        Args:
+            hook: The hook.
+        """
         self._close_hooks.append(hook)
 
     def run_close_hooks(self) -> None:
+        """Run the close hooks, newest first."""
         while self._close_hooks:
             self._close_hooks.pop()()
 
     # --- sequencing & nesting ------------------------------------------------
 
     def next_seq(self) -> int:
+        """Claim the next step's sequence number.
+
+        Returns:
+            The number.
+        """
         with self._lock:
             seq = self._seq
             self._seq += 1
@@ -91,7 +130,14 @@ class Session:
         """Whether the boundary at `seq` returns a recorded output rather than calling out.
 
         In `branch` mode the prefix (incl. the overridden fork point at `fork_at`) replays;
-        everything after goes live — this is the replay→live switch."""
+        everything after goes live — this is the replay→live switch.
+
+        Args:
+            seq: The step.
+
+        Returns:
+            Whether it replays.
+        """
         if self.mode == "replay":
             return True
         if self.mode == "branch":
@@ -99,12 +145,22 @@ class Session:
         return False
 
     def suppressed(self) -> bool:
+        """Whether nested boundaries are being skipped, inside a recorded tool body.
+
+        Returns:
+            Whether they are.
+        """
         return self._suppress > 0
 
     @contextlib.contextmanager
     def suppress(self) -> Iterator[None]:
-        """Within a recorded tool body, nested boundaries are subsumed by the tool's
-        recorded output — they neither record nor consume a seq."""
+        """Within a recorded tool body, nested boundaries are subsumed by the tool's output.
+
+        They neither record nor consume a seq.
+
+        Yields:
+            Nothing; the body runs suppressed.
+        """
         self._suppress += 1
         try:
             yield
@@ -114,13 +170,24 @@ class Session:
     # --- record path ---------------------------------------------------------
 
     def record_event(self, ev: Event) -> None:
+        """Store an event, and snapshot the agent after an LLM event if a snapshot function is set.
+
+        Args:
+            ev: The event.
+        """
         self.store.append_event(ev)
         if self.snapshot_fn is not None and ev.kind == "llm" and not self.suppressed():
             self.take_snapshot(self.snapshot_fn(), label="post-llm")
 
     def take_snapshot(self, state: Any, label: str | None = None) -> None:
-        """Store a content-addressed (deduplicated) state snapshot, tagged with the seq
-        of the most recent boundary. No-op during replay (the recording is authoritative)."""
+        """Store a content-addressed (deduplicated) state snapshot, tagged with the latest seq.
+
+        No-op during replay (the recording is authoritative).
+
+        Args:
+            state: The state.
+            label: A label for the timeline.
+        """
         if self.mode == "replay":
             return
         state_ref = self.store.put_blob(state)
@@ -136,6 +203,19 @@ class Session:
         Under 'warn'/'off' we still return the recorded event *by position* so the run
         can continue; under 'strict' we raise. This is the honesty mechanism (§6.4):
         determinism is claimed only where it holds, and leaks are surfaced — never hidden.
+
+        Args:
+            seq: The step.
+            kind: The boundary's kind.
+            input_hash: The hash of the call's identity.
+            name: What was called.
+
+        Returns:
+            The recorded event.
+
+        Raises:
+            DivergenceError: If replay made a call the recording doesn't have, or the call
+                differs under the strict policy.
         """
         if seq >= len(self._recorded):
             self._diverge(seq, kind, "extra-call", expected=None, actual=f"{kind}:{name}")
@@ -149,8 +229,11 @@ class Session:
         return ev
 
     def finalize_replay(self) -> None:
-        """Called after the agent finishes a replay: any recorded events the agent did
-        not reach are 'missing-call' divergences (the agent took a shorter path)."""
+        """Called after the agent finishes a replay, to flag the recorded calls it didn't make.
+
+        Any recorded events the agent did not reach are 'missing-call' divergences (the agent
+        took a shorter path).
+        """
         for ev in self._recorded[self._seq :]:
             self._diverge(
                 ev.seq, ev.kind, "missing-call", expected=f"{ev.kind}:{ev.name}", actual=None

@@ -1,6 +1,7 @@
-"""The `kinescope` CLI (DESIGN.md §6.7): `record`/`replay`/`fork` (run an agent script via
-`-- python your_agent.py`), plus `ls`, `show`, `diff`, `ui`, `export`/`import`, and
-`export-otel`.
+"""The `kinescope` CLI (DESIGN.md §6.7): record, replay and fork an agent script, and more.
+
+`record`/`replay`/`fork` run an agent script via `-- python your_agent.py`; there are
+also `ls`, `show`, `diff`, `ui`, `export`/`import`, and `export-otel`.
 """
 
 from __future__ import annotations
@@ -54,7 +55,14 @@ def record(
     The script builds its client with `kinescope.http_client()`, or you pass
     `--capture httpx` to record every httpx client it uses as it is. It must NOT call
     `kinescope.record()` itself (this command provides the session).
-    """
+
+    \f
+    Args:
+        ctx: The command line after ``--``: the script and its arguments.
+        label: The run's label.
+        store: The trace store directory.
+        capture: Extra capture: httpx, and any of clock, rng, uuid, or all three.
+    """  # noqa: D301
     script, argv = split_command(ctx.args)
     with _record(label, LocalStore(store), capture=_parse_capture(capture)) as ses:
         run_script(script, argv)
@@ -68,7 +76,15 @@ def replay(
     store: str = typer.Option(".kinescope", help="Trace store directory."),
     policy: str = typer.Option("warn", help="Divergence policy: strict | warn | off."),
 ) -> None:
-    """Replay an agent script deterministically: `kinescope replay <id> -- python your_agent.py`."""
+    """Replay an agent script deterministically: `kinescope replay <id> -- python your_agent.py`.
+    \f
+
+    Args:
+        ctx: The command line after ``--``: the script and its arguments.
+        run_id: The run to replay.
+        store: The trace store directory.
+        policy: The divergence policy: strict, warn or off.
+    """  # noqa: D205, D301, D415
     script, argv = split_command(ctx.args)
     with _replay(run_id, LocalStore(store), policy=policy) as ses:  # type: ignore[arg-type]
         run_script(script, argv)
@@ -89,7 +105,19 @@ def fork(
     store: str = typer.Option(".kinescope", help="Trace store directory."),
 ) -> None:
     """Fork a run at a step, override that step's output, and run the tail live:
-    `kinescope fork <id> --at 3 --override '{"output": 72}' -- python your_agent.py`."""
+    `kinescope fork <id> --at 3 --override '{"output": 72}' -- python your_agent.py`.
+    \f
+
+    Args:
+        ctx: The command line after ``--``: the script and its arguments.
+        run_id: The parent run.
+        at: The step (seq) to fork at.
+        override: The override, as JSON with an ``output`` key.
+        store: The trace store directory.
+
+    Raises:
+        typer.Exit: With status 1 if the override isn't valid JSON.
+    """  # noqa: D205, D301, D415
     try:
         override_obj = json.loads(override)
     except json.JSONDecodeError as exc:
@@ -103,7 +131,15 @@ def fork(
 
 @app.command("ls")
 def ls(store: str = typer.Option(".kinescope", help="Trace store directory.")) -> None:
-    """List recorded runs."""
+    """List recorded runs.
+    \f
+
+    Args:
+        store: The trace store directory.
+
+    Raises:
+        typer.Exit: When the store has no runs.
+    """  # noqa: D205, D301, D415
     s = LocalStore(store)
     runs = s.list_runs()
     if not runs:
@@ -133,7 +169,14 @@ def show(
     step: int | None = typer.Option(None, "--step", help="Show only this step (seq)."),
     store: str = typer.Option(".kinescope", help="Trace store directory."),
 ) -> None:
-    """Show a run's events (and a preview of each call's I/O)."""
+    """Show a run's events (and a preview of each call's I/O).
+    \f
+
+    Args:
+        run_id: The run.
+        step: Show only this step (seq); None for every step.
+        store: The trace store directory.
+    """  # noqa: D205, D301, D415
     s = LocalStore(store)
     run = s.get_run(run_id)
     events = s.events(run_id)
@@ -158,7 +201,18 @@ def diff(
     b: int = typer.Argument(..., help="To step (seq)."),
     store: str = typer.Option(".kinescope", help="Trace store directory."),
 ) -> None:
-    """Show the state diff between two steps (uses the nearest preceding snapshots)."""
+    """Show the state diff between two steps (uses the nearest preceding snapshots).
+    \f
+
+    Args:
+        run_id: The run.
+        a: The step to diff from.
+        b: The step to diff to.
+        store: The trace store directory.
+
+    Raises:
+        typer.Exit: With status 1 if either step has no snapshot.
+    """  # noqa: D205, D301, D415
     s = LocalStore(store)
     try:
         ops = diff_snapshots(s, run_id, a, b)
@@ -187,7 +241,18 @@ def export_cmd(
         help="Export even if the bundle contains the value of a credential-looking env var.",
     ),
 ) -> None:
-    """Export a run to a portable, shareable bundle (events + snapshots + blobs)."""
+    """Export a run to a portable, shareable bundle (events + snapshots + blobs).
+    \f
+
+    Args:
+        run_id: The run.
+        path: The bundle to write (.zip).
+        store: The trace store directory.
+        no_secret_scan: Export even if the bundle holds a credential-looking env var's value.
+
+    Raises:
+        typer.Exit: With status 1 if the bundle would leak a secret.
+    """  # noqa: D205, D301, D415
     from .export.bundle import SecretLeakError, export_bundle
 
     try:
@@ -203,7 +268,13 @@ def import_cmd(
     path: str = typer.Argument(..., help="Bundle path to import."),
     store: str = typer.Option(".kinescope", help="Trace store directory."),
 ) -> None:
-    """Import a trace bundle into the local store (replayable/forkable afterward)."""
+    """Import a trace bundle into the local store (replayable/forkable afterward).
+    \f
+
+    Args:
+        path: The bundle to import.
+        store: The trace store directory.
+    """  # noqa: D205, D301, D415
     from .export.bundle import import_bundle
 
     run_id = import_bundle(path, LocalStore(store))
@@ -215,7 +286,16 @@ def export_otel_cmd(
     run_id: str,
     store: str = typer.Option(".kinescope", help="Trace store directory."),
 ) -> None:
-    """Export a run as OpenTelemetry GenAI spans to the console (needs the 'otel' extra)."""
+    """Export a run as OpenTelemetry GenAI spans to the console (needs the 'otel' extra).
+    \f
+
+    Args:
+        run_id: The run.
+        store: The trace store directory.
+
+    Raises:
+        typer.Exit: With status 1 without the 'otel' extra.
+    """  # noqa: D205, D301, D415
     try:
         from opentelemetry.sdk.trace import TracerProvider
         from opentelemetry.sdk.trace.export import ConsoleSpanExporter, SimpleSpanProcessor
@@ -236,7 +316,16 @@ def ui(
     run_id: str,
     store: str = typer.Option(".kinescope", help="Trace store directory."),
 ) -> None:
-    """Open the timeline TUI to scrub a run (view-only; fork via kinescope.ui(..., agent=...))."""
+    """Open the timeline TUI to scrub a run (view-only; fork via kinescope.ui(..., agent=...)).
+    \f
+
+    Args:
+        run_id: The run.
+        store: The trace store directory.
+
+    Raises:
+        typer.Exit: With status 1 without the 'tui' extra.
+    """  # noqa: D205, D301, D415
     try:
         from .tui.app import run_tui
     except ModuleNotFoundError as exc:

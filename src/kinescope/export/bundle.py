@@ -42,8 +42,17 @@ def _looks_like_credential(name: str) -> bool:
 
 
 def _forms(value: str) -> set[bytes]:
-    """The ways `value` can sit in a stored payload: as it is, inside a JSON string (quotes
-    and backslashes escaped), and URL-encoded as in a query string or a form body."""
+    """The ways `value` can sit in a stored payload.
+
+    That is as it is, inside a JSON string (quotes and backslashes escaped), and URL-encoded
+    as in a query string or a form body.
+
+    Args:
+        value: The secret's value.
+
+    Returns:
+        Each form, as bytes.
+    """
     forms = {
         value,
         json.dumps(value)[1:-1],
@@ -56,7 +65,15 @@ def _forms(value: str) -> set[bytes]:
 
 
 def _secret_values(secrets: Iterable[str], scan_env: bool) -> dict[bytes, str]:
-    """Map every form of each secret value to a label that is safe to print."""
+    """Map every form of each secret value to a label that is safe to print.
+
+    Args:
+        secrets: Values to look for, given by the caller.
+        scan_env: Whether to also look for credential-looking environment variables' values.
+
+    Returns:
+        Each form of each value, with its label.
+    """
     found: dict[bytes, str] = {}
     if scan_env:
         for name, value in os.environ.items():
@@ -98,6 +115,16 @@ def export_bundle(
     value split across fields is not. It can only find values it is given, so a secret that
     isn't in the exporting environment has to be passed in `secrets`. `scan_env=False` skips
     the environment.
+
+    Args:
+        run_id: The run.
+        path: The bundle to write.
+        store: The trace store; the local one by default.
+        secrets: Values to refuse to export, beyond the environment's.
+        scan_env: Whether to look for the environment's credential-looking values.
+
+    Returns:
+        The bundle's path.
     """
     store = store or LocalStore()
     run = store.get_run(run_id)
@@ -139,8 +166,20 @@ def export_bundle(
 
 
 def import_bundle(path: str | Path, store: TraceStore | None = None) -> str:
-    """Load a bundle into `store` and return the run id. Blobs are re-stored by content, so
-    their ids must match the manifest's references."""
+    """Load a bundle into `store` and return the run id.
+
+    Blobs are re-stored by content, so their ids must match the manifest's references.
+
+    Args:
+        path: The bundle.
+        store: The trace store; the local one by default.
+
+    Returns:
+        The run's id.
+
+    Raises:
+        ValueError: If the bundle's version is unsupported, or a blob doesn't match its id.
+    """
     store = store or LocalStore()
     with zipfile.ZipFile(path) as z:
         manifest = json.loads(z.read("manifest.json"))

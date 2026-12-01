@@ -34,18 +34,35 @@ _installed: HttpxPatcher | None = None
 
 
 def installed_for(session: Session) -> bool:
-    """Whether `session` is the one currently patching httpx."""
+    """Whether `session` is the one currently patching httpx.
+
+    Args:
+        session: The session.
+
+    Returns:
+        Whether it is.
+    """
     return _installed is not None and _installed.s is session
 
 
 class HttpxPatcher:
-    """Installs/uninstalls the process-wide httpx patch for one session."""
+    """Patches httpx so every client in the process records through one session.
+
+    Args:
+        session: The session.
+    """
 
     def __init__(self, session: Session) -> None:
         self.s = session
         self._saved: tuple[Any, Any] | None = None
 
     def install(self) -> None:
+        """Patch httpx's clients to record through the patcher's Session; a no-op if already done.
+
+        Raises:
+            RuntimeError: If another session is already patching httpx, or httpx lacks what
+                the patch replaces.
+        """
         global _installed
         with _lock:
             if _installed is self:
@@ -84,6 +101,7 @@ class HttpxPatcher:
             _installed = self
 
     def uninstall(self) -> None:
+        """Restore httpx's clients; a no-op if this patcher installed nothing."""
         global _installed
         with _lock:
             if self._saved is None:

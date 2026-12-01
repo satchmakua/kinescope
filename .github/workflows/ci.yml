@@ -26,6 +26,7 @@ jobs:
       - name: Lint & typecheck
         run: |
           ruff check .
+          pydoclint src
           mypy src
 
       - name: Test

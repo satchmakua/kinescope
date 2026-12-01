@@ -21,6 +21,15 @@ def split_command(cmd: list[str]) -> tuple[str, list[str]]:
     """Turn a token list like ``['python', 'agent.py', '--x']`` into ``('agent.py', ['--x'])``.
 
     A leading interpreter token is dropped; otherwise ``cmd[0]`` is taken as the script path.
+
+    Args:
+        cmd: The tokens after ``--``.
+
+    Returns:
+        The script, and its arguments.
+
+    Raises:
+        ValueError: If there is no script to run.
     """
     if not cmd:
         raise ValueError(
@@ -35,7 +44,18 @@ def split_command(cmd: list[str]) -> tuple[str, list[str]]:
 
 
 def run_script(script: str, argv: list[str]) -> None:
-    """Execute ``script`` as ``__main__`` in-process, with ``argv`` as its ``sys.argv`` tail."""
+    """Execute ``script`` as ``__main__`` in-process, with ``argv`` as its ``sys.argv`` tail.
+
+    A script that calls ``sys.exit(0)`` (or ``sys.exit()``) has simply finished.
+
+    Args:
+        script: The script's path.
+        argv: Its arguments.
+
+    Raises:
+        FileNotFoundError: If the script doesn't exist.
+        SystemExit: If the script exits with a nonzero status.
+    """
     if not Path(script).exists():
         raise FileNotFoundError(f"no such script: {script}")
     saved = sys.argv

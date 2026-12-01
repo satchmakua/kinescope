@@ -17,6 +17,16 @@ _MODEL_IN_URL = re.compile(r"/models/([^:/?]+)")
 
 
 def normalize(url: str, req_body: Any, resp_bytes: bytes) -> dict[str, Any]:
+    """Read the `gen_ai.*` meta out of a Gemini exchange; the model comes from the URL.
+
+    Args:
+        url: The request's URL.
+        req_body: The request body, parsed.
+        resp_bytes: The response body.
+
+    Returns:
+        The model, the token usage and the finish reason, as far as the exchange shows them.
+    """
     meta: dict[str, Any] = {"gen_ai.system": "gcp.gemini"}
     match = _MODEL_IN_URL.search(url or "")
     if match:

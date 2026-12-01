@@ -70,7 +70,11 @@ REDACT_QUERY_PARAMS = frozenset(
 
 
 def new_run_id() -> str:
-    """Lexicographically sortable run id: zero-padded ms epoch + random suffix."""
+    """Lexicographically sortable run id: zero-padded ms epoch + random suffix.
+
+    Returns:
+        The id.
+    """
     return f"{int(_wall() * 1000):013d}-{secrets.token_hex(2)}"
 
 
@@ -81,7 +85,14 @@ def _json_default(o: Any) -> Any:
 
 
 def canonical_bytes(payload: Any) -> bytes:
-    """Deterministic JSON encoding used for hashing and content addressing."""
+    """Deterministic JSON encoding used for hashing and content addressing.
+
+    Args:
+        payload: The value.
+
+    Returns:
+        The encoding.
+    """
     return json.dumps(
         payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=_json_default
     ).encode("utf-8")
@@ -92,12 +103,33 @@ def canon_hash(payload: Any) -> str:
 
     Callers pass only the *identity* of a call (e.g. {method, url, body} for HTTP),
     deliberately excluding volatile fields like auth headers and request ids.
+
+    Args:
+        payload: The call's identity.
+
+    Returns:
+        The hash, as hex.
     """
     return hashlib.blake2b(canonical_bytes(payload), digest_size=32).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
 class Event:
+    """One recorded boundary: an LLM or tool call, a clock read, a random value.
+
+    Attributes:
+        run_id: The run.
+        seq: Its place in the process-global order, from 0.
+        kind: llm, tool, clock, rng or retrieval.
+        name: What was called.
+        input_hash: The hash of the call's identity; empty for clock and rng.
+        input_ref: The blob holding the full (redacted) input.
+        output_ref: The blob holding the full output.
+        status: ok, or error.
+        ts_wall: The real wall time at record; replay never uses it.
+        dur_ms: How long it took, in milliseconds.
+        meta: The `gen_ai.*` metadata and the like.
+    """
     run_id: str
     seq: int  # process-global order, 0-based
     kind: BoundaryKind
@@ -113,6 +145,14 @@ class Event:
 
 @dataclass(frozen=True, slots=True)
 class Snapshot:
+    """Agent state stored after a step.
+
+    Attributes:
+        run_id: The run.
+        after_seq: The step it follows.
+        state_ref: The blob holding the state.
+        label: A label for the timeline.
+    """
     run_id: str
     after_seq: int
     state_ref: str
@@ -121,6 +161,20 @@ class Snapshot:
 
 @dataclass(slots=True)
 class Run:
+    """One recorded run, and what forked it.
+
+    Attributes:
+        run_id: The run's id.
+        label: Its label.
+        created_at: When it was created, as a Unix timestamp.
+        status: recording, complete, error or diverged.
+        parent_run_id: The run it was forked from, if any.
+        forked_at_seq: The step it was forked at, if forked.
+        overrides: The overrides it was forked with.
+        sdk_versions: The Python and SDK versions it was recorded under.
+        divergences: Each divergence found replaying it.
+        capture: The capture kinds it was recorded with.
+    """
     run_id: str
     label: str
     created_at: float

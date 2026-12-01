@@ -195,7 +195,7 @@ transports are stacked. What it can't see: anything that doesn't go through http
 | `kinescope show <id> [--step k]` | Inspect a run's events / per-step I/O |
 | `kinescope record --capture httpx -- python agent.py` | Record a script as it is, with no Kinescope code in it |
 | `pytest` | Run the tests |
-| `ruff check . && mypy src` | Lint + typecheck |
+| `ruff check . && pydoclint src && mypy src` | Lint (docstrings included) + typecheck (strict) |
 
 ---
 
