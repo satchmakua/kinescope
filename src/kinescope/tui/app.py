@@ -35,8 +35,16 @@ _KIND_STYLE = {
 }
 
 
-class ForkScreen(ModalScreen):
-    """Collects an override JSON for a fork at a given step."""
+class ForkScreen(ModalScreen[tuple[int, dict[str, Any]] | None]):
+    """Collects an override JSON for a fork at a given step.
+
+    Attributes:
+        BINDINGS: Escape cancels.
+
+    Args:
+        seq: The step to fork at.
+        default_override: The override the input starts with.
+    """
 
     BINDINGS = [Binding("escape", "cancel", "cancel")]
 
@@ -46,11 +54,21 @@ class ForkScreen(ModalScreen):
         self._prefill = json.dumps(default_override or {"output": None})
 
     def compose(self) -> ComposeResult:
+        """Lay out the prompt and the input.
+
+        Yields:
+            The widgets.
+        """  # noqa: DOC201, DOC403 - ComposeResult is Textual's alias for an iterable of widgets
         with Vertical(id="fork-box"):
             yield Static(f"Fork at step {self.seq} — enter override JSON, then Enter:")
             yield Input(value=self._prefill, id="fork-input")
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
+        """Dismiss with the step and the override, if the input is valid JSON with an ``output``.
+
+        Args:
+            event: The submission.
+        """
         try:
             override = json.loads(event.value)
         except json.JSONDecodeError:
@@ -62,11 +80,23 @@ class ForkScreen(ModalScreen):
         self.dismiss((self.seq, override))
 
     def action_cancel(self) -> None:
+        """Dismiss without forking."""
         self.dismiss(None)
 
 
-class KinescopeApp(App):
-    """Scrub a recorded run; fork-and-fix the highlighted step."""
+class KinescopeApp(App[None]):
+    """Scrub a recorded run; fork-and-fix the highlighted step.
+
+    Attributes:
+        CSS: The layout.
+        BINDINGS: The keys: fork, reload and quit.
+
+    Args:
+        run_id: The run to open.
+        store: The trace store.
+        agent: Re-runs the agent, for forking; None for view-only.
+        default_override: The override the fork dialog starts with.
+    """
 
     CSS = """
     #steps { width: 40; border-right: solid $panel; }
@@ -103,6 +133,11 @@ class KinescopeApp(App):
         self.last_diff = Text()
 
     def compose(self) -> ComposeResult:
+        """Lay out the step table, the detail pane and the diff pane.
+
+        Yields:
+            The widgets.
+        """  # noqa: DOC201, DOC403 - ComposeResult is Textual's alias for an iterable of widgets
         yield Header()
         with Horizontal():
             yield DataTable(id="steps", cursor_type="row", zebra_stripes=True)
@@ -112,6 +147,7 @@ class KinescopeApp(App):
         yield Footer()
 
     def on_mount(self) -> None:
+        """Load the run into the table and focus it."""
         table = self.query_one("#steps", DataTable)
         table.add_columns("seq", "kind", "name", "")
         self.load_run(self.run_id)
@@ -120,6 +156,11 @@ class KinescopeApp(App):
     # --- data loading --------------------------------------------------------
 
     def load_run(self, run_id: str) -> None:
+        """Load a run's events into the step table, marking the diverged steps.
+
+        Args:
+            run_id: The run.
+        """
         self.run_id = run_id
         run = self.store.get_run(run_id)
         self.events = self.store.events(run_id)
@@ -146,9 +187,15 @@ class KinescopeApp(App):
     # --- panes ---------------------------------------------------------------
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        """Show the highlighted step in the panes.
+
+        Args:
+            event: The highlight.
+        """
         self.update_panes()
 
     def update_panes(self) -> None:
+        """Show the highlighted step's detail and its state diff."""
         detail = self.query_one("#detail", Static)
         diff = self.query_one("#diff", Static)
         if not self.events:
@@ -220,9 +267,11 @@ class KinescopeApp(App):
     # --- actions -------------------------------------------------------------
 
     def action_reload(self) -> None:
+        """Reload the run from the store."""
         self.load_run(self.run_id)
 
     def action_fork(self) -> None:
+        """Open the fork dialog for the highlighted step, if an agent was given."""
         if self.agent is None:
             self.notify(
                 "fork needs an agent — launch via kinescope.ui(run_id, agent=...)",
@@ -237,7 +286,15 @@ class KinescopeApp(App):
             self.do_fork(*result)
 
     def do_fork(self, at: int, override: dict[str, Any]) -> str:
-        """Fork at `at`, run the agent live for the tail, and switch to the new child run."""
+        """Fork at `at`, run the agent live for the tail, and switch to the new child run.
+
+        Args:
+            at: The step to fork at.
+            override: The override.
+
+        Returns:
+            The child run's id.
+        """
         from ..branch import fork
 
         with fork(self.run_id, at, override, self.store) as branch:
@@ -255,6 +312,14 @@ def run_tui(
     agent: Callable[[], Any] | None = None,
     default_override: dict[str, Any] | None = None,
 ) -> None:
+    """Open the TUI on a run.
+
+    Args:
+        run_id: The run.
+        store: The trace store; the local one by default.
+        agent: Re-runs the agent, for forking; None for view-only.
+        default_override: The override the fork dialog starts with.
+    """
     from ..store.local import LocalStore
 
     store = store or LocalStore()

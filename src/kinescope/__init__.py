@@ -47,6 +47,12 @@ def ui(
     """Launch the timeline TUI (lazily imports the optional `textual` extra).
 
     Pass `agent` (a zero-arg callable that re-runs your agent) to enable fork-and-run.
+
+    Args:
+        run_id: The run to open.
+        store: The trace store; the local one by default.
+        agent: Re-runs the agent, for forking from the TUI; None for view-only.
+        default_override: The override the fork dialog starts with.
     """
     from .tui.app import run_tui
 

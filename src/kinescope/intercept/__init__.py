@@ -1,3 +1,5 @@
+"""The interception layer: HTTP transports, httpx patching, stdlib capture and tool wrapping."""
+
 from .http import KinescopeAsyncTransport, KinescopeTransport
 from .stdlib import StdlibPatcher, normalize_capture
 from .tools import instrument_tools, tool

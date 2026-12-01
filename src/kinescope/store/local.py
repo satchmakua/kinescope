@@ -55,6 +55,14 @@ CREATE TABLE IF NOT EXISTS snapshots (
 
 
 class LocalStore:
+    """A trace store on disk: SQLite for runs, events and snapshots, gzipped files for blobs.
+
+    Attributes:
+        update_run: The same as `create_run`: a run row is replaced whole.
+
+    Args:
+        root: The store's directory.
+    """
     def __init__(self, root: str | Path = ".kinescope") -> None:
         self.root = Path(root)
         self.blobs = self.root / "blobs"
@@ -72,6 +80,14 @@ class LocalStore:
     # --- blobs (content-addressed, deduplicated, gzipped) ---------------------
 
     def put_blob(self, data: bytes | Any) -> str:
+        """Store a blob by content, gzipped; storing the same content twice keeps one copy.
+
+        Args:
+            data: Bytes, or a value to encode canonically first.
+
+        Returns:
+            The blob's id.
+        """
         raw = data if isinstance(data, (bytes, bytearray)) else canonical_bytes(data)
         raw = bytes(raw)
         blob_id = hashlib.blake2b(raw, digest_size=32).hexdigest()
@@ -85,12 +101,25 @@ class LocalStore:
         return blob_id
 
     def get_blob(self, blob_id: str) -> bytes:
+        """Load a blob.
+
+        Args:
+            blob_id: The blob's id.
+
+        Returns:
+            Its bytes.
+        """
         path = self.blobs / blob_id[:2] / f"{blob_id}.gz"
         return gzip.decompress(path.read_bytes())
 
     # --- runs ----------------------------------------------------------------
 
     def create_run(self, run: Run) -> None:
+        """Store a run, replacing any with the same id.
+
+        Args:
+            run: The run.
+        """
         with self._lock:
             self.db.execute(
                 "INSERT OR REPLACE INTO runs VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -112,6 +141,17 @@ class LocalStore:
     update_run = create_run  # INSERT OR REPLACE handles both
 
     def get_run(self, run_id: str) -> Run:
+        """Load a run.
+
+        Args:
+            run_id: The run's id.
+
+        Returns:
+            The run.
+
+        Raises:
+            KeyError: If there is no such run.
+        """
         with self._lock:
             row = self.db.execute("SELECT * FROM runs WHERE run_id=?", (run_id,)).fetchone()
             if row is None:
@@ -119,6 +159,11 @@ class LocalStore:
             return _row_to_run(row)
 
     def list_runs(self) -> list[Run]:
+        """List every run, newest first.
+
+        Returns:
+            The runs.
+        """
         with self._lock:
             rows = self.db.execute("SELECT * FROM runs ORDER BY created_at DESC").fetchall()
             return [_row_to_run(r) for r in rows]
@@ -126,6 +171,11 @@ class LocalStore:
     # --- events --------------------------------------------------------------
 
     def append_event(self, ev: Event) -> None:
+        """Store an event; it is written durably at the next `commit`.
+
+        Args:
+            ev: The event.
+        """
         with self._lock:
             # No per-event commit: it's the hot path (one fsync per boundary throttled record
             # to ~700/s). Events are buffered on the connection and flushed by commit(), which
@@ -149,10 +199,19 @@ class LocalStore:
             )
 
     def commit(self) -> None:
+        """Write the buffered events to disk."""
         with self._lock:
             self.db.commit()
 
     def events(self, run_id: str) -> list[Event]:
+        """Load a run's events, in order.
+
+        Args:
+            run_id: The run.
+
+        Returns:
+            The events.
+        """
         with self._lock:
             rows = self.db.execute(
                 "SELECT * FROM events WHERE run_id=? ORDER BY seq", (run_id,)
@@ -162,6 +221,11 @@ class LocalStore:
     # --- snapshots -----------------------------------------------------------
 
     def put_snapshot(self, snap: Snapshot) -> None:
+        """Store a snapshot, replacing any at the same step.
+
+        Args:
+            snap: The snapshot.
+        """
         with self._lock:
             self.db.execute(
                 "INSERT OR REPLACE INTO snapshots VALUES (?,?,?,?)",
@@ -169,6 +233,14 @@ class LocalStore:
             )
 
     def snapshots(self, run_id: str) -> list[Snapshot]:
+        """Load a run's snapshots, in order.
+
+        Args:
+            run_id: The run.
+
+        Returns:
+            The snapshots.
+        """
         with self._lock:
             rows = self.db.execute(
                 "SELECT * FROM snapshots WHERE run_id=? ORDER BY after_seq", (run_id,)

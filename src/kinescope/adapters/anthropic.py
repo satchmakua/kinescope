@@ -8,6 +8,15 @@ from .base import safe_json
 
 
 def normalize(req_body: Any, resp_bytes: bytes) -> dict[str, Any]:
+    """Read the `gen_ai.*` meta out of an Anthropic Messages exchange.
+
+    Args:
+        req_body: The request body, parsed.
+        resp_bytes: The response body.
+
+    Returns:
+        The model, the token usage and the finish reason, as far as the bodies show them.
+    """
     meta: dict[str, Any] = {"gen_ai.system": "anthropic"}
     if isinstance(req_body, dict) and req_body.get("model"):
         meta["gen_ai.request.model"] = req_body["model"]

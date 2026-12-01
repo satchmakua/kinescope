@@ -25,7 +25,17 @@ from .store.local import LocalStore
 
 
 def _apply_override(store: TraceStore, parent_k: Event, output: Any, child_id: str) -> Event:
-    """Clone the parent's fork-point event into the child with its output replaced."""
+    """Clone the parent's fork-point event into the child with its output replaced.
+
+    Args:
+        store: The trace store.
+        parent_k: The parent's event at the fork point.
+        output: The output that replaces it.
+        child_id: The child run.
+
+    Returns:
+        The child's event.
+    """
     meta = {**parent_k.meta, "overridden": True}
     if parent_k.kind in ("clock", "rng"):  # scalar output lives inline in meta
         meta["value"] = output
@@ -42,11 +52,25 @@ def fork(
     *,
     policy: Policy = "warn",
 ) -> Iterator[Session]:
-    """Fork `parent_id` at step `at`, substituting `override["output"]` for that step's
-    output, then re-run the agent inside this context to explore the branch live.
+    """Fork `parent_id` at step `at`, substituting `override["output"]` for that step's output.
 
-    The new child run's id is `session.run_id`; it records `parent_run_id`, `forked_at_seq`,
-    and the override.
+    Then re-run the agent inside this context to explore the branch live. The new child
+    run's id is `session.run_id`; it records `parent_run_id`, `forked_at_seq`, and the
+    override.
+
+    Args:
+        parent_id: The run to fork.
+        at: The step (seq) to fork at.
+        override: The override, with an ``output`` key.
+        store: The trace store; the local one by default.
+        policy: The divergence policy for the replayed prefix.
+
+    Yields:
+        The child run's session.
+
+    Raises:
+        ValueError: If `at` is out of range, or the override has no ``output``.
+        BaseException: Whatever the agent code raises, after the child is marked as an error.
     """
     store = store or LocalStore()
     parent = store.get_run(parent_id)

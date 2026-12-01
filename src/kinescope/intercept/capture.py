@@ -12,18 +12,25 @@ from .stdlib import StdlibPatcher
 
 
 class CapturePatcher:
-    """Installs/uninstalls every patch a session's capture kinds call for."""
+    """Installs and removes a run's capture: the stdlib patches and, if asked, httpx's.
+
+    Args:
+        session: The session the captured calls go through.
+        capture: The capture kinds.
+    """
 
     def __init__(self, session: Session, capture: list[str]) -> None:
         self._stdlib = StdlibPatcher(session, [kind for kind in capture if kind != HTTPX])
         self._httpx = HttpxPatcher(session) if HTTPX in capture else None
 
     def install(self) -> None:
+        """Install the patches."""
         self._stdlib.install()
         if self._httpx is not None:
             self._httpx.install()
 
     def uninstall(self) -> None:
+        """Remove the patches, in the reverse order."""
         if self._httpx is not None:
             self._httpx.uninstall()
         self._stdlib.uninstall()

@@ -41,6 +41,18 @@ VALID_CAPTURE = frozenset(_TARGETS) | {"httpx"}
 
 
 def normalize_capture(capture: Any) -> list[str]:
+    """Turn a capture setting into the list of capture kinds.
+
+    Args:
+        capture: None or empty for none, a kind, a list of kinds, or "all" for clock, rng
+            and uuid.
+
+    Returns:
+        The kinds.
+
+    Raises:
+        ValueError: If a kind is unknown.
+    """
     if capture in (None, (), [], ""):
         return []
     given = [capture] if isinstance(capture, str) else list(capture)
@@ -64,7 +76,12 @@ def _cast_back(value: Any, cast: str | None) -> Any:
 
 
 class StdlibPatcher:
-    """Installs/uninstalls the monkeypatches for a set of capture kinds within a session."""
+    """Patches the stdlib's clock, random and uuid functions to record or replay their values.
+
+    Args:
+        session: The session the values go through.
+        capture: The kinds to patch: clock, rng or uuid.
+    """
 
     def __init__(self, session: Session, capture: list[str]) -> None:
         self.s = session
@@ -72,6 +89,7 @@ class StdlibPatcher:
         self._saved: list[tuple[Any, str, Any]] = []
 
     def install(self) -> None:
+        """Install the patches for each capture kind."""
         for kind in self.capture:
             event_kind = "rng" if kind == "uuid" else kind
             cast = "uuid" if kind == "uuid" else None
@@ -111,6 +129,7 @@ class StdlibPatcher:
         self._saved.append((module, attr, orig))
 
     def uninstall(self) -> None:
+        """Restore the originals, in the reverse order."""
         for module, attr, orig in reversed(self._saved):
             setattr(module, attr, orig)
         self._saved.clear()

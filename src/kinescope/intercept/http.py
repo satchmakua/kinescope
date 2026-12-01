@@ -68,6 +68,12 @@ def _redacted_url(url: httpx.URL) -> str:
     That covers the query parameters in REDACT_QUERY_PARAMS and a `user:password@` in front
     of the host. The path is left alone. A URL with nothing to redact comes back exactly as
     sent, so recordings made before this existed keep matching.
+
+    Args:
+        url: The request's URL.
+
+    Returns:
+        The redacted URL.
     """
     items = url.params.multi_items()
     has_secret_param = any(name.lower() in REDACT_QUERY_PARAMS for name, _ in items)
@@ -87,6 +93,12 @@ def _identity(request: httpx.Request) -> dict[str, Any]:
 
     The URL is the redacted one: a key in the query string is no more part of a call's
     identity than a key in a header, so a recording replays for someone holding another.
+
+    Args:
+        request: The request.
+
+    Returns:
+        The identity.
     """
     return {
         "method": request.method,
@@ -105,12 +117,25 @@ def _live_headers(headers: httpx.Headers) -> list[tuple[str, str]]:
     Everything the server sent except the framing headers, which no longer describe the
     already-decoded body. Repeated headers stay separate, and `Set-Cookie` is kept: recording
     must not change what the program sees.
+
+    Args:
+        headers: The response's headers.
+
+    Returns:
+        The headers, as pairs.
     """
     return [(k, v) for k, v in headers.multi_items() if k.lower() not in _STRIP_RESP_HEADERS]
 
 
 def _stored_headers(headers: httpx.Headers) -> dict[str, str]:
-    """The response headers written to the recording: no framing headers, no credentials."""
+    """The response headers written to the recording: no framing headers, no credentials.
+
+    Args:
+        headers: The response's headers.
+
+    Returns:
+        The headers.
+    """
     drop = _STRIP_RESP_HEADERS | REDACT_RESPONSE_HEADERS
     return {k: v for k, v in headers.items() if k.lower() not in drop}
 
@@ -159,7 +184,12 @@ def _persist(
 
 
 class KinescopeTransport(httpx.BaseTransport):
-    """Sync transport shim."""
+    """An httpx transport that records each request through the session, or replays it.
+
+    Args:
+        inner: The real transport.
+        session: The session.
+    """
 
     def __init__(self, inner: httpx.BaseTransport, session: Session) -> None:
         self._inner = inner
@@ -167,6 +197,14 @@ class KinescopeTransport(httpx.BaseTransport):
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         # Nested inside a recorded tool body, or inside another Kinescope transport.
+        """Record the request's exchange, or answer it from the recording.
+
+        Args:
+            request: The request.
+
+        Returns:
+            The response: the real one while recording, the recorded one while replaying.
+        """
         if self._s.suppressed() or _inside.get():
             return self._inner.handle_request(request)
         request.read()  # a streamed or multipart body has to be in memory to be hashed
@@ -190,17 +228,31 @@ class KinescopeTransport(httpx.BaseTransport):
         )
 
     def close(self) -> None:
+        """Close the real transport."""
         self._inner.close()
 
 
 class KinescopeAsyncTransport(httpx.AsyncBaseTransport):
-    """Async transport shim — mirror of KinescopeTransport for AsyncAnthropic / AsyncClient."""
+    """The async twin of `KinescopeTransport`.
+
+    Args:
+        inner: The real transport.
+        session: The session.
+    """
 
     def __init__(self, inner: httpx.AsyncBaseTransport, session: Session) -> None:
         self._inner = inner
         self._s = session
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        """Record the request's exchange, or answer it from the recording.
+
+        Args:
+            request: The request.
+
+        Returns:
+            The response: the real one while recording, the recorded one while replaying.
+        """
         if self._s.suppressed() or _inside.get():
             return await self._inner.handle_async_request(request)
         await request.aread()  # a streamed or multipart body has to be in memory to be hashed
@@ -224,4 +276,5 @@ class KinescopeAsyncTransport(httpx.AsyncBaseTransport):
         )
 
     async def aclose(self) -> None:
+        """Close the real transport."""
         await self._inner.aclose()

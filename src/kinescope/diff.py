@@ -16,12 +16,28 @@ from .store.base import TraceStore
 
 
 def _esc(token: Any) -> str:
-    """JSON Pointer escaping: ~ -> ~0, / -> ~1."""
+    """JSON Pointer escaping: ~ -> ~0, / -> ~1.
+
+    Args:
+        token: A key or index.
+
+    Returns:
+        The escaped token.
+    """
     return str(token).replace("~", "~0").replace("/", "~1")
 
 
 def json_diff(a: Any, b: Any, path: str = "") -> list[dict[str, Any]]:
-    """Return the ops that transform `a` into `b`."""
+    """Return the ops that transform `a` into `b`.
+
+    Args:
+        a: The value before.
+        b: The value after.
+        path: The JSON Pointer the values sit at.
+
+    Returns:
+        The ops (add, remove, replace), each with its path.
+    """
     ops: list[dict[str, Any]] = []
     if isinstance(a, dict) and isinstance(b, dict):
         for key in a:
@@ -53,7 +69,20 @@ def _at_or_before(snaps: list[Snapshot], seq: int) -> Snapshot:
 
 
 def diff_snapshots(store: TraceStore, run_id: str, a: int, b: int) -> list[dict[str, Any]]:
-    """Diff the snapshots nearest at-or-before steps `a` and `b`."""
+    """Diff the snapshots nearest at-or-before steps `a` and `b`.
+
+    Args:
+        store: The trace store.
+        run_id: The run.
+        a: The step to diff from.
+        b: The step to diff to.
+
+    Returns:
+        The ops that turn the first snapshot into the second.
+
+    Raises:
+        ValueError: If the run has no snapshot at or before a step.
+    """
     snaps = store.snapshots(run_id)
     if not snaps:
         raise ValueError(

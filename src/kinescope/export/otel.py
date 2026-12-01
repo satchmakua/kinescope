@@ -24,7 +24,14 @@ def _span_name(ev: Event) -> str:
 
 
 def _span_attrs(ev: Event) -> dict[str, Any] | None:
-    """OTel attributes for an event, or None to skip (clock/RNG aren't GenAI spans)."""
+    """OTel attributes for an event, or None to skip (clock/RNG aren't GenAI spans).
+
+    Args:
+        ev: The event.
+
+    Returns:
+        The attributes, or None.
+    """
     if ev.kind == "llm":
         attrs: dict[str, Any] = {k: v for k, v in ev.meta.items() if k.startswith("gen_ai.")}
         attrs.setdefault("gen_ai.operation.name", "chat")
@@ -44,8 +51,16 @@ def export_otel(
     store: TraceStore | None = None,
     tracer_provider: Any = None,
 ) -> int:
-    """Emit GenAI spans for `run_id` to `tracer_provider` (or the global one). Returns the
-    number of LLM/tool spans emitted (excluding the parent `kinescope.run` span)."""
+    """Emit GenAI spans for `run_id` to `tracer_provider` (or the global one).
+
+    Args:
+        run_id: The run.
+        store: The trace store; the local one by default.
+        tracer_provider: Where to emit the spans; the global provider when omitted.
+
+    Returns:
+        The number of LLM/tool spans emitted (excluding the parent `kinescope.run` span).
+    """
     store = store or LocalStore()
     run = store.get_run(run_id)
     events = store.events(run_id)

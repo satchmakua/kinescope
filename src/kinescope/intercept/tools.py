@@ -26,6 +26,13 @@ def tool(fn: F | None = None, *, name: str | None = None) -> Any:
 
     Usage: ``@kinescope.tool`` or ``@kinescope.tool(name="search")``. Outside a session it
     is a transparent no-op.
+
+    Args:
+        fn: The callable, when used bare.
+        name: The tool's name in the timeline; the callable's own name by default.
+
+    Returns:
+        The wrapped callable, or a decorator when called with arguments.
     """
 
     def wrap(f: F) -> F:
@@ -60,7 +67,14 @@ def tool(fn: F | None = None, *, name: str | None = None) -> Any:
 
 
 def instrument_tools(registry: dict[str, Callable[..., Any]]) -> dict[str, Callable[..., Any]]:
-    """Wrap every callable in a name→callable registry in place (and return it)."""
+    """Wrap every callable in a name→callable registry in place (and return it).
+
+    Args:
+        registry: The tools, by name.
+
+    Returns:
+        The same registry.
+    """
     for key, func in list(registry.items()):
         registry[key] = tool(func, name=key)
     return registry
