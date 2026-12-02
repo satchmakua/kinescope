@@ -120,9 +120,21 @@ store-chatbot checker, become the first hosts.
   and upload each bundle encrypted (Sooth's repo is public).
   **Test:** a real tournament run's bundle replays offline to the same forecasts, and
   forking one question at its second model call works.
-- [ ] **K3 — Countercheck's checks recorded.** Each store check's bundle is kept with its
+- [x] **K3 — Countercheck's checks recorded.** Each store check's bundle is kept with its
   report, so a disputed finding can be re-run.
   **Test:** a past check's grading replays offline to the same findings.
+  *Done 2026-11-29 (on 0.0.4).* Every Countercheck check runs its model calls under
+  `kinescope.record(..., capture=["httpx"])` and exports two bundles beside its report, one
+  for writing the questions and one for grading the answers. A real check from 2026-11-26
+  was graded live with its calls recorded, then graded again from the bundle with no key and
+  nothing sent: the same finding (the store's assistant said 30 days to return, its refund
+  policy says 14) and every grade the same. The grader's regression gate is a Kinescope
+  bundle too, recorded through gatecheck's `--record`: on 2026-12-02 it replayed all 92
+  graded answers with no divergences and no key. A finding a store owner disputes can be
+  re-run from its bundle alone.
+  *What it found:* Kinescope's active session isn't visible from gatecheck's worker threads,
+  so code that asks `kinescope.active_session()` there sees none. Countercheck asks
+  `gatecheck.recording.current()` as well. Found, not fixed.
 - [ ] **K4 — One record/replay layer.** Toroid's `RecordedLLM` and Congruent's
   `ScriptedRewriter` move onto Kinescope bundles, and the old classes are deleted.
   **Test:** both repos' recorded tests pass on bundles a live run can regenerate.
